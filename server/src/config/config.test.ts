@@ -1,6 +1,16 @@
 import { resolve } from 'path';
 
-import { appConfig, authConfig, dbConfig, emailConfig, fileWriteConfig, migrationConfig, oidcRuntimeConfig, storageConfig } from './config';
+import {
+  appConfig,
+  authConfig,
+  conversionConfig,
+  dbConfig,
+  emailConfig,
+  fileWriteConfig,
+  migrationConfig,
+  oidcRuntimeConfig,
+  storageConfig,
+} from './config';
 
 const ORIGINAL_ENV = process.env;
 
@@ -34,6 +44,14 @@ function resetEnv(): void {
   delete process.env.OIDC_JWKS_CACHE_TTL_SECS;
   delete process.env.OIDC_CLOCK_TOLERANCE_SECS;
   delete process.env.OIDC_TOKEN_EXCHANGE_TIMEOUT_MS;
+  delete process.env.CONVERTER_URL;
+  delete process.env.CONVERTER_TOKEN;
+  delete process.env.CONVERTER_ENABLED_FORMATS;
+  delete process.env.CONVERTER_MAX_SOURCE_BYTES;
+  delete process.env.CONVERTER_CACHE_TTL_DAYS;
+  delete process.env.CONVERTER_CACHE_MAX_BYTES;
+  delete process.env.CONVERTER_CONCURRENCY;
+  delete process.env.CONVERTER_REQUEST_TIMEOUT_MS;
 }
 
 describe('config', () => {
@@ -239,5 +257,47 @@ describe('config', () => {
       clockToleranceSecs: 30,
       tokenExchangeTimeoutMs: 10000,
     });
+  });
+
+  it('reads conversion worker settings from environment', () => {
+    process.env.CONVERTER_URL = 'http://converter:8788/';
+    process.env.CONVERTER_TOKEN = 'converter-secret';
+    process.env.CONVERTER_ENABLED_FORMATS = 'epub,pdf,nope';
+
+    const config = conversionConfig();
+
+    expect(config.workerUrl).toBe('http://converter:8788');
+    expect(config.workerToken).toBe('converter-secret');
+    expect(config.enabledFormats).toEqual(['epub', 'pdf']);
+    expect(config.cacheTtlDays).toBe(30);
+    expect(config.maxSourceBytes).toBe(256 * 1024 * 1024);
+    expect(config.cacheMaxBytes).toBe(20 * 1024 * 1024 * 1024);
+    expect(config.concurrency).toBe(1);
+    expect(config.requestTimeoutMs).toBe(120000);
+    expect(config.outputRoot).toBe(resolve('/data', 'conversions'));
+  });
+
+  it('uses conversion defaults when converter env is missing', () => {
+    expect(conversionConfig()).toEqual({
+      workerUrl: undefined,
+      workerToken: undefined,
+      enabledFormats: ['epub', 'pdf', 'mobi', 'azw3', 'kepub'],
+      maxSourceBytes: 256 * 1024 * 1024,
+      cacheTtlDays: 30,
+      cacheMaxBytes: 20 * 1024 * 1024 * 1024,
+      concurrency: 1,
+      requestTimeoutMs: 120000,
+      outputRoot: resolve('/data', 'conversions'),
+    });
+  });
+
+  it('treats a blank converter token and unknown enabled formats as unset', () => {
+    process.env.CONVERTER_TOKEN = '   ';
+    process.env.CONVERTER_ENABLED_FORMATS = 'nope,also-nope';
+
+    const config = conversionConfig();
+
+    expect(config.workerToken).toBeUndefined();
+    expect(config.enabledFormats).toEqual(['epub', 'pdf', 'mobi', 'azw3', 'kepub']);
   });
 });

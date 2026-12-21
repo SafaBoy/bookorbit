@@ -1,5 +1,6 @@
 import { registerAs } from '@nestjs/config';
 import { join, resolve } from 'path';
+import { isConversionTargetFormat, type ConversionTargetFormat } from '@bookorbit/types';
 
 import { DEV_CLIENT_ORIGIN } from './dev-client-origin';
 export const appConfig = registerAs('app', () => ({
@@ -76,6 +77,28 @@ export const readAloudConfig = registerAs('readAloud', () => {
     workRoot: join(appDataPath, 'read-aloud', 'jobs'),
     maxOutputBytes: parsePositiveInteger(process.env.READ_ALOUD_MAX_OUTPUT_BYTES, 20 * 1024 * 1024 * 1024),
     requestTimeoutMs: parsePositiveInteger(process.env.READ_ALOUD_WORKER_REQUEST_TIMEOUT_MS, 30_000),
+  };
+});
+
+const DEFAULT_CONVERSION_ENABLED_FORMATS: ConversionTargetFormat[] = ['epub', 'pdf', 'mobi', 'azw3', 'kepub'];
+
+/** On-demand format conversion worker. With no CONVERTER_URL the feature is hidden, not broken. */
+export const conversionConfig = registerAs('conversion', () => {
+  const appDataPath = resolve(process.env.APP_DATA_PATH ?? '/data');
+  const enabledFormats = (process.env.CONVERTER_ENABLED_FORMATS ?? '')
+    .split(',')
+    .map((format) => format.trim().toLowerCase())
+    .filter(isConversionTargetFormat);
+  return {
+    workerUrl: process.env.CONVERTER_URL?.trim().replace(/\/$/, '') || undefined,
+    workerToken: process.env.CONVERTER_TOKEN?.trim() || undefined,
+    enabledFormats: enabledFormats.length > 0 ? enabledFormats : DEFAULT_CONVERSION_ENABLED_FORMATS,
+    maxSourceBytes: parsePositiveInteger(process.env.CONVERTER_MAX_SOURCE_BYTES, 256 * 1024 * 1024),
+    cacheTtlDays: parsePositiveInteger(process.env.CONVERTER_CACHE_TTL_DAYS, 30),
+    cacheMaxBytes: parsePositiveInteger(process.env.CONVERTER_CACHE_MAX_BYTES, 20 * 1024 * 1024 * 1024),
+    concurrency: parsePositiveInteger(process.env.CONVERTER_CONCURRENCY, 1),
+    requestTimeoutMs: parsePositiveInteger(process.env.CONVERTER_REQUEST_TIMEOUT_MS, 120_000),
+    outputRoot: join(appDataPath, 'conversions'),
   };
 });
 
