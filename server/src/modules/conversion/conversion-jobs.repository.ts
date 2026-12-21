@@ -77,12 +77,20 @@ export class ConversionJobsRepository {
     ownerId: number | null;
     statuses: string[] | null;
     afterId: number | null;
+    afterTimestamp?: Date | null;
     limit: number;
   }): Promise<Array<ConversionJobRow & { bookTitle: string; libraryId: number | null; requesterName: string | null }>> {
     const conditions: SQL[] = [];
     if (input.ownerId !== null) conditions.push(eq(conversionJobs.userId, input.ownerId));
     if (input.statuses !== null) conditions.push(inArray(conversionJobs.status, input.statuses));
-    if (input.afterId !== null) conditions.push(gt(conversionJobs.id, input.afterId));
+    const afterTimestamp = input.afterTimestamp ?? null;
+    if (afterTimestamp !== null && input.afterId !== null) {
+      conditions.push(
+        sql`(coalesce(${conversionJobs.finishedAt}, ${conversionJobs.createdAt}), ${conversionJobs.id}) < (${afterTimestamp}, ${input.afterId})`,
+      );
+    } else if (input.afterId !== null) {
+      conditions.push(gt(conversionJobs.id, input.afterId));
+    }
 
     const rows = await this.db
       .select({
@@ -97,7 +105,11 @@ export class ConversionJobsRepository {
       .leftJoin(libraryFolders, eq(libraryFolders.id, bookFiles.libraryFolderId))
       .leftJoin(users, eq(users.id, conversionJobs.userId))
       .where(and(...conditions))
-      .orderBy(asc(conversionJobs.id))
+      .orderBy(
+        ...(afterTimestamp !== null
+          ? [desc(sql`coalesce(${conversionJobs.finishedAt}, ${conversionJobs.createdAt})`), desc(conversionJobs.id)]
+          : [asc(conversionJobs.id)]),
+      )
       .limit(input.limit);
     return rows;
   }

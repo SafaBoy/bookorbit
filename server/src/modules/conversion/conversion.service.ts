@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import {
   CONVERSION_TARGET_FORMATS,
@@ -10,6 +10,7 @@ import {
   type ConversionTargetFormat,
 } from '@bookorbit/types';
 import type { FastifyReply } from 'fastify';
+import { stat } from 'fs/promises';
 import { basename } from 'path';
 
 import { contentDispositionHeader } from '../../common/utils/content-disposition.utils';
@@ -22,7 +23,6 @@ import { ConversionCacheService } from './conversion-cache.service';
 import { ConversionJobsRepository } from './conversion-jobs.repository';
 import { ConversionRunnerService } from './conversion-runner.service';
 import { ConversionWorkerClient } from './conversion-worker.client';
-import { ConversionSourceTooLargeError } from './conversion.errors';
 
 const REFLOWABLE_FORMATS = new Set(['epub', 'kepub', 'mobi', 'azw3', 'fb2']);
 const SOURCE_PREFERENCE = ['epub', 'mobi', 'azw3', 'fb2', 'pdf'];
@@ -71,13 +71,14 @@ export class ConversionService {
 
   async convert(bookId: number, targetFormat: ConversionTargetFormat, user: RequestUser): Promise<{ jobId: number }> {
     await this.books.assertBookAccess(bookId, user);
+    if (!this.worker.isConfigured()) throw new ServiceUnavailableException('Converter unavailable');
     const files = await this.books.listConversionFiles(bookId, user);
     if (files.some((file) => file.format === targetFormat)) throw new BadRequestException('Format is already available');
 
     const source = this.pickSource(files, targetFormat);
     if (!source?.format) throw new BadRequestException(`Cannot convert to ${targetFormat}`);
     if (source.sizeBytes !== null && source.sizeBytes > this.config.maxSourceBytes) {
-      throw new ConversionSourceTooLargeError(`Source file exceeds ${this.config.maxSourceBytes} bytes`);
+      throw new PayloadTooLargeException(`Source file exceeds ${this.config.maxSourceBytes} bytes`);
     }
 
     const outputPath = this.cache.cachePathFor(bookId, { fileId: source.id, fileHash: source.fileHash, mtimeMs: source.mtimeMs }, targetFormat);
@@ -115,7 +116,7 @@ export class ConversionService {
     const files = await this.books.listConversionFiles(bookId, user);
     const stored = files.find((file) => file.format === format);
     if (stored) {
-      this.streamFile(reply, stored.id, stored.absolutePath, stored.sizeBytes ?? 0, stored.mtimeMs, format);
+      await this.streamFile(reply, stored.id, stored.absolutePath, format);
       return;
     }
 
@@ -123,17 +124,25 @@ export class ConversionService {
     if (latest?.status === 'completed' && latest.outputPath) {
       const cached = await this.cache.find(latest.outputPath);
       if (cached) {
-        this.streamFile(reply, latest.id, cached.path, cached.sizeBytes, Date.now(), format);
+        await this.streamFile(reply, latest.id, cached.path, format);
         return;
       }
     }
-    if (latest && (latest.status === 'queued' || latest.status === 'running')) {
+    if (latest?.status === 'running') {
+      reply.status(409);
+      return { jobId: latest.id };
+    }
+    if (latest?.status === 'queued') {
       reply.status(202);
       return { jobId: latest.id };
     }
 
+    if (!this.worker.isConfigured()) throw new ServiceUnavailableException('Converter unavailable');
     const source = this.pickSource(files, format);
     if (!source?.format) throw new NotFoundException(`Format ${format} not found`);
+    if (source.sizeBytes !== null && source.sizeBytes > this.config.maxSourceBytes) {
+      throw new PayloadTooLargeException(`Source file exceeds ${this.config.maxSourceBytes} bytes`);
+    }
     const job = await this.repository.create({
       bookId,
       sourceFileId: source.id,
@@ -152,9 +161,10 @@ export class ConversionService {
     return candidates[0] ?? null;
   }
 
-  private streamFile(reply: FastifyReply, id: number, path: string, size: number, mtimeMs: number, format: string): void {
+  private async streamFile(reply: FastifyReply, id: number, path: string, format: string): Promise<void> {
+    const file = await stat(path);
     reply.header('Content-Disposition', contentDispositionHeader('attachment', basename(path), 'download'));
     reply.type(resolveBookMimeType(format));
-    sendFileResponse(reply, { id, path, size, mtimeMs }, {});
+    sendFileResponse(reply, { id, path, size: file.size, mtimeMs: file.mtimeMs }, {});
   }
 }

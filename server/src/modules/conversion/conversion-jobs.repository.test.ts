@@ -137,6 +137,11 @@ describe('ConversionJobsRepository', () => {
     expect(scopedSql).not.toContain('user_id');
     expect(scopedSql).toContain('"status" in');
     expect(scopedSql).toContain('"id" >');
+
+    await repo.listForJobSource({ ownerId: null, statuses: ['failed'], afterId: 4, afterTimestamp: new Date('2026-12-21T10:05:00Z'), limit: 10 });
+    const keysetSql = renderSql(db.select.mock.results[2]!.value.where.mock.calls[0]![0]);
+    expect(keysetSql).toContain('coalesce');
+    expect(keysetSql).toContain('<');
   });
 
   it('counts queued and failed jobs for the job source', async () => {

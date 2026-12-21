@@ -1,11 +1,12 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException, PayloadTooLargeException, ServiceUnavailableException } from '@nestjs/common';
 
 import { ConversionCacheService } from './conversion-cache.service';
 import { ConversionJobsRepository } from './conversion-jobs.repository';
 import { ConversionRunnerService } from './conversion-runner.service';
 import { ConversionService } from './conversion.service';
-import { ConversionSourceTooLargeError } from './conversion.errors';
 import { ConversionWorkerClient } from './conversion-worker.client';
+import { stat } from 'fs/promises';
+
 import { sendFileResponse } from '../../common/utils/file-range-response.utils';
 import type { RequestUser } from '../../common/types/request-user';
 import type { BookService } from '../book/book.service';
@@ -13,6 +14,11 @@ import type { BookService } from '../book/book.service';
 vi.mock('../../common/utils/file-range-response.utils', () => ({
   sendFileResponse: vi.fn(),
 }));
+
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>();
+  return { ...actual, stat: vi.fn() };
+});
 
 const mockSendFileResponse = vi.mocked(sendFileResponse);
 
@@ -102,6 +108,7 @@ describe('ConversionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSendFileResponse.mockReset();
+    vi.mocked(stat).mockResolvedValue({ size: 123, mtimeMs: 456 } as never);
   });
 
   describe('formats', () => {
@@ -153,7 +160,14 @@ describe('ConversionService', () => {
       const { service, books } = setup();
       books.listConversionFiles.mockResolvedValue([{ ...EPUB, sizeBytes: 5000 }]);
 
-      await expect(service.convert(9, 'pdf', user)).rejects.toThrow(ConversionSourceTooLargeError);
+      await expect(service.convert(9, 'pdf', user)).rejects.toThrow(PayloadTooLargeException);
+    });
+
+    it('rejects convert when the worker is not configured', async () => {
+      const { service, worker } = setup();
+      worker.isConfigured.mockReturnValue(false);
+
+      await expect(service.convert(9, 'pdf', user)).rejects.toThrow(ServiceUnavailableException);
     });
 
     it('creates a completed job on a cache hit without enqueueing', async () => {
@@ -187,7 +201,11 @@ describe('ConversionService', () => {
 
       await service.download(9, 'epub', user, reply as never);
 
-      expect(mockSendFileResponse).toHaveBeenCalledWith(reply, expect.objectContaining({ id: 11, path: '/books/a.epub' }), expect.anything());
+      expect(mockSendFileResponse).toHaveBeenCalledWith(
+        reply,
+        expect.objectContaining({ id: 11, path: '/books/a.epub', size: 123, mtimeMs: 456 }),
+        expect.anything(),
+      );
       expect(repository.findLatestForBookAndFormat).not.toHaveBeenCalled();
     });
 
@@ -204,18 +222,33 @@ describe('ConversionService', () => {
 
       await service.download(9, 'pdf', user, reply as never);
 
-      expect(mockSendFileResponse).toHaveBeenCalledWith(reply, expect.objectContaining({ path: '/data/c.pdf' }), expect.anything());
+      expect(mockSendFileResponse).toHaveBeenCalledWith(
+        reply,
+        expect.objectContaining({ path: '/data/c.pdf', size: 123, mtimeMs: 456 }),
+        expect.anything(),
+      );
     });
 
-    it('answers 202 with the running job id', async () => {
+    it('answers 409 with the running job id', async () => {
       const { service, repository } = setup();
       const reply = makeReply();
       repository.findLatestForBookAndFormat.mockResolvedValue({ id: 7, status: 'running', outputPath: null });
 
       const result = await service.download(9, 'pdf', user, reply as never);
 
-      expect(reply.status).toHaveBeenCalledWith(202);
+      expect(reply.status).toHaveBeenCalledWith(409);
       expect(result).toEqual({ jobId: 7 });
+    });
+
+    it('answers 202 for a queued job', async () => {
+      const { service, repository } = setup();
+      const reply = makeReply();
+      repository.findLatestForBookAndFormat.mockResolvedValue({ id: 8, status: 'queued', outputPath: null });
+
+      const result = await service.download(9, 'pdf', user, reply as never);
+
+      expect(reply.status).toHaveBeenCalledWith(202);
+      expect(result).toEqual({ jobId: 8 });
     });
 
     it('queues a conversion when none exists and answers 202', async () => {
@@ -226,6 +259,22 @@ describe('ConversionService', () => {
 
       expect(runner.enqueue).toHaveBeenCalledWith(42);
       expect(result).toEqual({ jobId: 42 });
+    });
+
+    it('rejects a download source over the size cap before creating a job', async () => {
+      const { service, books, repository } = setup();
+      books.listConversionFiles.mockResolvedValue([{ ...EPUB, sizeBytes: 5000 }]);
+
+      await expect(service.download(9, 'pdf', user, makeReply() as never)).rejects.toThrow(PayloadTooLargeException);
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a download when the worker is not configured', async () => {
+      const { service, worker, repository } = setup();
+      worker.isConfigured.mockReturnValue(false);
+
+      await expect(service.download(9, 'pdf', user, makeReply() as never)).rejects.toThrow(ServiceUnavailableException);
+      expect(repository.create).not.toHaveBeenCalled();
     });
 
     it('rejects a user without access even when a completed job exists', async () => {

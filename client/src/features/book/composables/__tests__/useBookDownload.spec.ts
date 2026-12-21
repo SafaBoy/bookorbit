@@ -342,7 +342,7 @@ describe('useBookDownload conversion', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await pending
 
-    expect(toastMock.error).toHaveBeenCalledWith('Conversion failed')
+    expect(toastMock.error).toHaveBeenCalledWith('tool missing')
     expect(apiJsonMock).toHaveBeenCalledTimes(2)
     expect(isDownloading.value).toBe(false)
 

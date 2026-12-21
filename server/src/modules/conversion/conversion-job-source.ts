@@ -72,10 +72,17 @@ export class ConversionJobSource implements JobSource<ConversionJobSourceRow>, O
   async list(query: SourceListQuery): Promise<ConversionJobSourceRow[]> {
     const statuses = STATUSES_BY_VIEW[query.view];
     if (statuses.length === 0) return [];
+    const afterId = numericId(query.after?.id);
+    let afterTimestamp: Date | null = null;
+    if (afterId !== null && query.view !== 'queue') {
+      const afterRow = await this.jobs.findById(afterId);
+      afterTimestamp = afterRow ? (afterRow.finishedAt ?? afterRow.createdAt) : null;
+    }
     const rows = await this.jobs.listForJobSource({
       ownerId: query.owner?.id ?? null,
       statuses,
-      afterId: numericId(query.after?.id),
+      afterId,
+      ...(afterTimestamp !== null ? { afterTimestamp } : {}),
       limit: Math.min(query.limit, JOB_LIST_MAX_LIMIT),
     });
     return rows.map((job) => ({ nativeId: String(job.id), key: this.keyFor(query.view, job), job, item: this.item(job) }));
@@ -119,7 +126,7 @@ export class ConversionJobSource implements JobSource<ConversionJobSourceRow>, O
       kind: job.targetFormat,
       shape: 'job',
       status: mapped,
-      reason: null,
+      reason: mapped === 'failed' ? job.errorMessage : null,
       phase: null,
       done: null,
       total: null,

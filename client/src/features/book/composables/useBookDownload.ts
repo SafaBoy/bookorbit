@@ -113,13 +113,13 @@ export function useBookDownload() {
     }
   }
 
-  async function waitForConversion(bookId: number, jobId: number): Promise<boolean> {
+  async function waitForConversion(bookId: number, jobId: number): Promise<{ ok: true } | { ok: false; error: string | null }> {
     const deadline = Date.now() + CONVERSION_POLL_TIMEOUT_MS
 
     return new Promise((resolve) => {
       const poll = async () => {
         if (Date.now() >= deadline) {
-          resolve(false)
+          resolve({ ok: false, error: null })
           return
         }
         try {
@@ -129,15 +129,15 @@ export function useBookDownload() {
             'book.download.convertFailed',
           )
           if (job.status === 'completed') {
-            resolve(true)
+            resolve({ ok: true })
             return
           }
           if (job.status === 'failed' || job.status === 'cancelled') {
-            resolve(false)
+            resolve({ ok: false, error: job.error })
             return
           }
         } catch {
-          resolve(false)
+          resolve({ ok: false, error: null })
           return
         }
         pollTimer = setTimeout(poll, CONVERSION_POLL_INTERVAL_MS)
@@ -154,8 +154,9 @@ export function useBookDownload() {
         jsonBody('POST', { targetFormat }),
         'book.download.convertFailed',
       )
-      if (!(await waitForConversion(bookId, jobId))) {
-        toast.error(t('book.download.convertFailed'))
+      const result = await waitForConversion(bookId, jobId)
+      if (!result.ok) {
+        toast.error(result.error || t('book.download.convertFailed'))
         return
       }
       await downloadFromUrl(`/api/v1/books/${bookId}/download/${targetFormat}`, 'book')

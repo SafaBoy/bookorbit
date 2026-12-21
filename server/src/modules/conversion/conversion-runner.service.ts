@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import { unlink } from 'fs/promises';
 
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import type { ConversionJobRow } from '../../db/schema';
@@ -77,6 +78,7 @@ export class ConversionRunnerService implements OnApplicationBootstrap, OnModule
   private async process(job: ConversionJobRow): Promise<void> {
     const event = 'conversion.run';
     const startedAt = Date.now();
+    let tmpPath: string | null = null;
     this.logger.log(`[${event}] [start] jobId=${job.id} bookId=${job.bookId} targetFormat=${job.targetFormat} - conversion started`);
     try {
       const source = await this.books.getConversionSource(job.sourceFileId);
@@ -88,12 +90,13 @@ export class ConversionRunnerService implements OnApplicationBootstrap, OnModule
       );
       let output = await this.cache.find(cachePath);
       if (!output) {
+        tmpPath = `${cachePath}.tmp-${job.id}`;
         const converted = await this.worker.convert({
           jobId: job.id,
           sourcePath: source.absolutePath,
           sourceFormat: source.format,
           targetFormat: job.targetFormat,
-          outputPath: `${cachePath}.tmp-${job.id}`,
+          outputPath: tmpPath,
         });
         output = await this.cache.finalize(converted.outputPath, cachePath);
       }
@@ -108,6 +111,8 @@ export class ConversionRunnerService implements OnApplicationBootstrap, OnModule
       this.logger.error(
         `[${event}] [fail] jobId=${job.id} bookId=${job.bookId} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${message}" - conversion failed`,
       );
+    } finally {
+      if (tmpPath) await unlink(tmpPath).catch(() => undefined);
     }
   }
 }

@@ -777,6 +777,20 @@ export class BookService {
       }));
   }
 
+  async getConversionSource(
+    sourceFileId: number,
+  ): Promise<{ absolutePath: string; format: string; fileHash: string | null; mtimeMs: number } | null> {
+    const file = await this.bookRepo.findFileById(sourceFileId);
+    if (!file?.format) return null;
+    try {
+      const fileStat = await stat(file.absolutePath);
+      if (!fileStat.isFile()) return null;
+      return { absolutePath: file.absolutePath, format: file.format, fileHash: file.fileHash, mtimeMs: fileStat.mtimeMs };
+    } catch {
+      return null;
+    }
+  }
+
   async resolveSelectionToIds(dto: BulkSelectionDto, user: RequestUser, required: AccessLevel = 'viewer'): Promise<number[]> {
     if (dto.bookIds && dto.query) {
       throw new BadRequestException('bookIds and query are mutually exclusive');

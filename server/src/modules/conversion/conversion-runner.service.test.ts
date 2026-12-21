@@ -1,3 +1,7 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
 import type { ConversionJobRow } from '../../db/schema';
 import { ConversionRunnerService, type ConversionBookSource } from './conversion-runner.service';
 
@@ -89,6 +93,23 @@ describe('ConversionRunnerService', () => {
     await vi.waitFor(() => expect(jobs.markFailed).toHaveBeenCalledWith(1, 'disk \\"full\\" retry'));
     expect(jobs.markCompleted).not.toHaveBeenCalled();
     expect(changes.notify).toHaveBeenCalledWith({ type: 'format-conversion', ownerId: 7, state: true });
+  });
+
+  it('removes a partial temp file when the conversion fails', async () => {
+    const { runner, jobs, cache, worker } = makeRunner();
+    const dir = mkdtempSync(join(tmpdir(), 'conversion-runner-'));
+    const cachePath = join(dir, 'out.epub');
+    cache.cachePathFor.mockReturnValue(cachePath);
+    worker.convert.mockImplementation((input: { outputPath: string }) => {
+      writeFileSync(input.outputPath, 'partial');
+      return Promise.reject(new Error('worker died'));
+    });
+
+    runner.enqueue(1);
+
+    await vi.waitFor(() => expect(jobs.markFailed).toHaveBeenCalled());
+    expect(existsSync(`${cachePath}.tmp-1`)).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it('never runs two conversions at once', async () => {

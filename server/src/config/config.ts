@@ -97,7 +97,7 @@ export const conversionConfig = registerAs('conversion', () => {
     cacheTtlDays: parsePositiveInteger(process.env.CONVERTER_CACHE_TTL_DAYS, 30),
     cacheMaxBytes: parsePositiveInteger(process.env.CONVERTER_CACHE_MAX_BYTES, 20 * 1024 * 1024 * 1024),
     concurrency: parsePositiveInteger(process.env.CONVERTER_CONCURRENCY, 1),
-    requestTimeoutMs: parsePositiveInteger(process.env.CONVERTER_REQUEST_TIMEOUT_MS, 120_000),
+    requestTimeoutMs: parsePositiveInteger(process.env.CONVERTER_REQUEST_TIMEOUT_MS, 660_000),
     outputRoot: join(appDataPath, 'conversions'),
   };
 });

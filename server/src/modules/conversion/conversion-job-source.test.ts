@@ -43,6 +43,7 @@ function makeSource() {
   const jobs = {
     listForJobSource: vi.fn((): Promise<ListedJob[]> => Promise.resolve([])),
     countsForJobSource: vi.fn(() => Promise.resolve({ queue: 3, failed: 1 })),
+    findById: vi.fn(() => Promise.resolve(job({ finishedAt: FINISHED }))),
   };
   const libraries = { findAccessibleLibraryIds: vi.fn(() => Promise.resolve([2])) };
   const source = new ConversionJobSource(registry, jobs as never, libraries as never);
@@ -96,7 +97,13 @@ describe('ConversionJobSource', () => {
   it('reads the cursor id and the owner filter through', async () => {
     const { source, jobs } = makeSource();
     await source.list({ ...query, owner: null, view: 'failed', after: { prefix: [1], suffix: [], typeIndex: 3, id: '11' } }, viewerOf(owner));
-    expect(jobs.listForJobSource).toHaveBeenCalledWith({ ownerId: null, statuses: ['failed'], afterId: 11, limit: JOB_LIST_MAX_LIMIT });
+    expect(jobs.listForJobSource).toHaveBeenCalledWith({
+      ownerId: null,
+      statuses: ['failed'],
+      afterId: 11,
+      afterTimestamp: FINISHED,
+      limit: JOB_LIST_MAX_LIMIT,
+    });
   });
 
   it('maps a stored row to a Jobs-area item', async () => {
@@ -110,6 +117,10 @@ describe('ConversionJobSource', () => {
       createdAt: CREATED.toISOString(),
       finishedAt: null,
     });
+  });
+
+  it('shows a failed job’s error as its reason', async () => {
+    expect((await listed({ status: 'failed', errorMessage: 'tool missing' })).item.reason).toBe('tool missing');
   });
 
   it('dates a running job by when it started and a finished one by when it ended', async () => {

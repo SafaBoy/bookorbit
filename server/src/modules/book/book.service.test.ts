@@ -1063,6 +1063,34 @@ describe('BookService', () => {
       ]);
     });
 
+    it('returns no conversion source when the file row is missing', async () => {
+      const { service, bookRepo } = makeService();
+      bookRepo.findFileById.mockResolvedValue(null);
+
+      await expect(service.getConversionSource(99)).resolves.toBeNull();
+    });
+
+    it('returns no conversion source when the file is gone from disk', async () => {
+      const { service, bookRepo } = makeService();
+      bookRepo.findFileById.mockResolvedValue({ id: 7, absolutePath: '/books/gone.epub', format: 'epub', fileHash: 'h', bookId: 1, libraryId: 2 });
+      vi.mocked(stat).mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+
+      await expect(service.getConversionSource(7)).resolves.toBeNull();
+    });
+
+    it('returns the conversion source for an existing file', async () => {
+      const { service, bookRepo } = makeService();
+      bookRepo.findFileById.mockResolvedValue({ id: 7, absolutePath: '/books/a.epub', format: 'epub', fileHash: 'h', bookId: 1, libraryId: 2 });
+      vi.mocked(stat).mockResolvedValue({ mtimeMs: 1234, isFile: () => true } as never);
+
+      await expect(service.getConversionSource(7)).resolves.toEqual({
+        absolutePath: '/books/a.epub',
+        format: 'epub',
+        fileHash: 'h',
+        mtimeMs: 1234,
+      });
+    });
+
     it('resolves the cover through the slot store after checking access', async () => {
       const { service, bookRepo, coverStore } = makeService();
       bookRepo.findLibraryIdByBookId.mockResolvedValue(5);

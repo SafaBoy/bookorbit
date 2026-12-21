@@ -273,7 +273,7 @@ describe('config', () => {
     expect(config.maxSourceBytes).toBe(256 * 1024 * 1024);
     expect(config.cacheMaxBytes).toBe(20 * 1024 * 1024 * 1024);
     expect(config.concurrency).toBe(1);
-    expect(config.requestTimeoutMs).toBe(120000);
+    expect(config.requestTimeoutMs).toBe(660000);
     expect(config.outputRoot).toBe(resolve('/data', 'conversions'));
   });
 
@@ -286,7 +286,7 @@ describe('config', () => {
       cacheTtlDays: 30,
       cacheMaxBytes: 20 * 1024 * 1024 * 1024,
       concurrency: 1,
-      requestTimeoutMs: 120000,
+      requestTimeoutMs: 660000,
       outputRoot: resolve('/data', 'conversions'),
     });
   });
