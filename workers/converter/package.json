@@ -1,0 +1,29 @@
+{
+  "name": "@bookorbit/converter-worker",
+  "version": "0.0.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "pretest": "pnpm --filter @bookorbit/types build",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "pretype-check": "pnpm --filter @bookorbit/types build",
+    "type-check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@bookorbit/types": "workspace:*",
+    "pino": "^10.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3"
+  }
+}
