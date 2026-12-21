@@ -88,8 +88,8 @@ export class ConversionService {
       userId: user.id,
       targetFormat,
       status: cached ? 'completed' : 'queued',
-      outputPath: cached ?? null,
-      outputSizeBytes: null,
+      outputPath: cached?.path ?? null,
+      outputSizeBytes: cached?.sizeBytes ?? null,
       finishedAt: cached ? new Date() : null,
     });
     if (!cached) this.runner.enqueue(job.id);
@@ -121,9 +121,9 @@ export class ConversionService {
 
     const latest = await this.repository.findLatestForBookAndFormat(bookId, format);
     if (latest?.status === 'completed' && latest.outputPath) {
-      const path = await this.cache.find(latest.outputPath);
-      if (path) {
-        this.streamFile(reply, latest.id, path, latest.outputSizeBytes ?? 0, Date.now(), format);
+      const cached = await this.cache.find(latest.outputPath);
+      if (cached) {
+        this.streamFile(reply, latest.id, cached.path, cached.sizeBytes, Date.now(), format);
         return;
       }
     }
@@ -146,7 +146,7 @@ export class ConversionService {
     return { jobId: job.id };
   }
 
-  private pickSource(files: ConversionFile[], target: string): ConversionFile | null {
+  private pickSource(files: ConversionFile[], target: ConversionTargetFormat): ConversionFile | null {
     const candidates = files.filter((file) => file.format !== null && conversionTargetsFor(file.format).includes(target));
     candidates.sort((a, b) => SOURCE_PREFERENCE.indexOf(a.format ?? '') - SOURCE_PREFERENCE.indexOf(b.format ?? ''));
     return candidates[0] ?? null;

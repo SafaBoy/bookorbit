@@ -13,7 +13,7 @@ const ERROR_MESSAGE_MAX_LENGTH = 2000;
 export class ConversionJobsRepository {
   constructor(@Inject(DB) private readonly db: NodePgDatabase<typeof schema>) {}
 
-  async create(input: { bookId: number; sourceFileId: number; userId: number; targetFormat: string }): Promise<ConversionJobRow> {
+  async create(input: typeof conversionJobs.$inferInsert): Promise<ConversionJobRow> {
     const [row] = await this.db.insert(conversionJobs).values(input).returning();
     return row!;
   }

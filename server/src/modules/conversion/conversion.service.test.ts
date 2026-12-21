@@ -158,11 +158,13 @@ describe('ConversionService', () => {
 
     it('creates a completed job on a cache hit without enqueueing', async () => {
       const { service, repository, runner, cache } = setup();
-      cache.find.mockResolvedValue('/data/conversions/9/11-pdf');
+      cache.find.mockResolvedValue({ path: '/data/conversions/9/11-pdf', sizeBytes: 1234 });
 
       const result = await service.convert(9, 'pdf', user);
 
-      expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', outputPath: '/data/conversions/9/11-pdf' }));
+      expect(repository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'completed', outputPath: '/data/conversions/9/11-pdf', outputSizeBytes: 1234 }),
+      );
       expect(runner.enqueue).not.toHaveBeenCalled();
       expect(result).toEqual({ jobId: 42 });
     });
@@ -198,7 +200,7 @@ describe('ConversionService', () => {
         outputPath: '/data/c.pdf',
         outputSizeBytes: 20,
       });
-      cache.find.mockResolvedValue('/data/c.pdf');
+      cache.find.mockResolvedValue({ path: '/data/c.pdf', sizeBytes: 20 });
 
       await service.download(9, 'pdf', user, reply as never);
 
