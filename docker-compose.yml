@@ -36,6 +36,8 @@ services:
       READ_ALOUD_WORKER_TOKEN: ${READ_ALOUD_WORKER_TOKEN:-}
       READ_ALOUD_WORKER_TOKEN_FILE: ${READ_ALOUD_WORKER_TOKEN_FILE:-}
       READ_ALOUD_MAX_OUTPUT_BYTES: ${READ_ALOUD_MAX_OUTPUT_BYTES:-21474836480}
+      CONVERTER_URL: ${CONVERTER_URL:-}
+      CONVERTER_TOKEN: ${CONVERTER_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -127,6 +129,36 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+
+  # Opt-in: the `converter` profile runs the Calibre/kepubify worker that converts book files
+  # on demand. Enable it with ./start-docker.sh --converter (or `docker compose --profile converter
+  # up -d` plus CONVERTER_URL=http://converter:8788 and a shared CONVERTER_TOKEN). It is private to
+  # the compose network, reads libraries read-only and writes only the conversion cache.
+  converter:
+    container_name: bookorbit-converter
+    image: bookorbit-converter:local
+    build:
+      context: .
+      dockerfile: workers/converter/Dockerfile
+    profiles: ["converter"]
+    restart: unless-stopped
+    init: true
+    environment:
+      CONVERTER_TOKEN: ${CONVERTER_TOKEN:-}
+      CONVERTER_BOOKS_ROOT: /books
+      CONVERTER_OUTPUT_ROOT: /data/conversions
+      PORT: 8788
+      # Calibre writes its config into the home directory; the root filesystem is read-only.
+      HOME: /tmp
+    volumes:
+      - ${BOOKS_HOST_PATH:-./books}:/books:ro
+      - ./data/app:/data
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["8788"]
+    stop_grace_period: 30s
 
   postgres:
     container_name: bookorbit-db
