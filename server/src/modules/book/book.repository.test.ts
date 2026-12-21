@@ -157,6 +157,20 @@ describe('BookRepository', () => {
     expect(selectChain.leftJoin).toHaveBeenCalledTimes(1);
   });
 
+  it('loads conversion file columns for a book in stable order', async () => {
+    const rows = [{ id: 1, format: 'epub', absolutePath: '/books/a.epub', sizeBytes: 10, fileHash: 'h1', mtime: new Date(1000), role: 'content' }];
+    const selectChain = makeSelectChain('orderBy', rows);
+    const db = {
+      select: vi.fn().mockReturnValue(selectChain),
+    };
+    const repo = new BookRepository(db as never);
+
+    await expect(repo.findConversionFilesForBook(9)).resolves.toEqual(rows);
+
+    expect(selectChain.where).toHaveBeenCalledTimes(1);
+    expect(selectChain.orderBy).toHaveBeenCalledTimes(1);
+  });
+
   it('deletes books and invalidates their exact scan-state paths in one transaction', async () => {
     const bookRows = [{ id: 10, libraryFolderId: 7, folderPath: '/books/Series/Book' }];
     const bookSelect = makeSelectChain('for', bookRows);

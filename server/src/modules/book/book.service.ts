@@ -734,6 +734,49 @@ export class BookService {
     return file;
   }
 
+  async assertBookAccess(bookId: number, user: RequestUser): Promise<{ id: number; title: string }> {
+    const libraryId = await this.bookRepo.findLibraryIdByBookId(bookId);
+    if (libraryId === null) throw new NotFoundException(`Book ${bookId} not found`);
+    await this.libraryService.verifyAccess(user, libraryId);
+
+    if (!this.isSuperuser(user) && user.contentFilters) {
+      const passes = await this.checkBookPassesContentFilters(bookId, user.contentFilters);
+      if (!passes) throw new NotFoundException(`Book ${bookId} not found`);
+    }
+
+    const [book] = await this.bookRepo.findTitlesByIds([bookId]);
+    return { id: bookId, title: book?.title ?? '' };
+  }
+
+  async listConversionFiles(
+    bookId: number,
+    user: RequestUser,
+  ): Promise<
+    Array<{
+      id: number;
+      format: string | null;
+      absolutePath: string;
+      sizeBytes: number | null;
+      fileHash: string | null;
+      mtimeMs: number;
+      role: string;
+    }>
+  > {
+    await this.assertBookAccess(bookId, user);
+    const files = await this.bookRepo.findConversionFilesForBook(bookId);
+    return files
+      .filter((file) => file.role === 'content' && file.format !== null && !isAudioFormat(file.format))
+      .map((file) => ({
+        id: file.id,
+        format: file.format,
+        absolutePath: file.absolutePath,
+        sizeBytes: file.sizeBytes,
+        fileHash: file.fileHash,
+        mtimeMs: file.mtime?.getTime() ?? 0,
+        role: file.role,
+      }));
+  }
+
   async resolveSelectionToIds(dto: BulkSelectionDto, user: RequestUser, required: AccessLevel = 'viewer'): Promise<number[]> {
     if (dto.bookIds && dto.query) {
       throw new BadRequestException('bookIds and query are mutually exclusive');

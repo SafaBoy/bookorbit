@@ -155,6 +155,7 @@ function makeService(
     findPatternMetadataByBookIds: vi.fn(),
     findLibraryIdsByBookIds: vi.fn(),
     findDeletionAuditBooksByIds: vi.fn(),
+    findTitlesByIds: vi.fn(),
     findPrimaryFilesByBookIds: vi.fn(),
     findAllFilesByBookIds: vi.fn(),
     findDeletionFiles: vi.fn(),
@@ -172,6 +173,7 @@ function makeService(
     findKoboSnapshotStates: vi.fn(),
     findKoboSyncCollectionNamesForBook: vi.fn(),
     findFileById: vi.fn(),
+    findConversionFilesForBook: vi.fn(),
     updateBookFile: vi.fn().mockResolvedValue(undefined),
     isFilePathTaken: vi.fn().mockResolvedValue(false),
     findBookIdAtFolderPath: vi.fn().mockResolvedValue(null),
@@ -1021,6 +1023,44 @@ describe('BookService', () => {
       bookRepo.findFileById.mockResolvedValue(null);
 
       await expect(service.verifyFileAccess(99, makeUser())).rejects.toThrow(NotFoundException);
+    });
+
+    it('rejects book access for a non-owner with ForbiddenException', async () => {
+      const { service, bookRepo, libraryService } = makeService();
+      bookRepo.findLibraryIdByBookId.mockResolvedValue(5);
+      libraryService.verifyAccess.mockRejectedValue(new ForbiddenException('denied'));
+
+      await expect(service.assertBookAccess(9, makeUser())).rejects.toThrow(ForbiddenException);
+    });
+
+    it('throws NotFoundException for book access on a missing book', async () => {
+      const { service, bookRepo } = makeService();
+      bookRepo.findLibraryIdByBookId.mockResolvedValue(null);
+
+      await expect(service.assertBookAccess(9, makeUser())).rejects.toThrow(NotFoundException);
+    });
+
+    it('returns the book title for an owner', async () => {
+      const { service, bookRepo } = makeService();
+      bookRepo.findLibraryIdByBookId.mockResolvedValue(5);
+      bookRepo.findTitlesByIds.mockResolvedValue([{ id: 9, title: 'Dune' }]);
+
+      await expect(service.assertBookAccess(9, makeUser())).resolves.toEqual({ id: 9, title: 'Dune' });
+    });
+
+    it('lists only content ebook files for conversion', async () => {
+      const { service, bookRepo } = makeService();
+      bookRepo.findLibraryIdByBookId.mockResolvedValue(5);
+      bookRepo.findTitlesByIds.mockResolvedValue([]);
+      bookRepo.findConversionFilesForBook.mockResolvedValue([
+        { id: 1, format: 'epub', absolutePath: '/books/a.epub', sizeBytes: 10, fileHash: 'h1', mtime: new Date(1000), role: 'content' },
+        { id: 2, format: 'mp3', absolutePath: '/books/a.mp3', sizeBytes: 20, fileHash: 'h2', mtime: new Date(2000), role: 'content' },
+        { id: 3, format: 'pdf', absolutePath: '/books/a.pdf', sizeBytes: 30, fileHash: 'h3', mtime: new Date(3000), role: 'cover' },
+      ]);
+
+      await expect(service.listConversionFiles(9, makeUser())).resolves.toEqual([
+        { id: 1, format: 'epub', absolutePath: '/books/a.epub', sizeBytes: 10, fileHash: 'h1', mtimeMs: 1000, role: 'content' },
+      ]);
     });
 
     it('resolves the cover through the slot store after checking access', async () => {

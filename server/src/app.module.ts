@@ -45,6 +45,7 @@ import { BookmarkModule } from './modules/bookmark/bookmark.module';
 import { BookJournalModule } from './modules/book-journal/book-journal.module';
 import { NotebookModule } from './modules/notebook/notebook.module';
 import { BookModule } from './modules/book/book.module';
+import { ConversionModule } from './modules/conversion/conversion.module';
 import { BookAliasModule } from './modules/book-alias/book-alias.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CoverModule } from './modules/cover/cover.module';
@@ -177,6 +178,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     PathModule,
     BookAliasModule,
     BookModule,
+    ConversionModule,
     AudiobookModule,
     ChapterEditorModule,
     ChapterHealthModule,

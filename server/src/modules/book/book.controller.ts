@@ -69,40 +69,10 @@ import type { BookDeletionAuditMeta } from '@bookorbit/types';
 import type { BookIsbnCandidates, BookQuery } from '@bookorbit/types';
 import { UpdateBookMetadataLocksDto } from '../book-metadata-lock/dto/update-book-metadata-locks.dto';
 import { UpdateReadAloudSyncSettingsDto } from './dto/update-read-aloud-sync-settings.dto';
+import { resolveAudioMimeType, resolveBookMimeType } from './book-mime.utils';
 
 function shouldSyncFileWrite(value: string | undefined): boolean {
   return value === 'true';
-}
-
-const AUDIO_MIME_TYPES: Record<string, string> = {
-  m4b: 'audio/mp4',
-  m4a: 'audio/mp4',
-  mp3: 'audio/mpeg',
-  opus: 'audio/ogg; codecs=opus',
-  ogg: 'audio/ogg',
-  flac: 'audio/flac',
-};
-
-const BOOK_MIME_TYPES: Record<string, string> = {
-  epub: 'application/epub+zip',
-  kepub: 'application/epub+zip',
-  pdf: 'application/pdf',
-  djvu: 'image/vnd.djvu',
-  mobi: 'application/x-mobipocket-ebook',
-  azw: 'application/vnd.amazon.ebook',
-  azw3: 'application/vnd.amazon.ebook',
-  fb2: 'application/x-fictionbook+xml',
-  cbz: 'application/vnd.comicbook+zip',
-  cbr: 'application/vnd.comicbook-rar',
-  cb7: 'application/x-cb7',
-};
-
-function resolveAudioMimeType(format: string | null): string | null {
-  return format ? (AUDIO_MIME_TYPES[format.toLowerCase()] ?? null) : null;
-}
-
-function resolveBookMimeType(format: string): string {
-  return resolveAudioMimeType(format) ?? BOOK_MIME_TYPES[format.toLowerCase()] ?? 'application/octet-stream';
 }
 
 @Controller('books')

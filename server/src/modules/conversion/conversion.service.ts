@@ -1,0 +1,160 @@
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import {
+  CONVERSION_TARGET_FORMATS,
+  conversionTargetsFor,
+  isConversionTargetFormat,
+  type BookFormatOption,
+  type BookFormatsResponse,
+  type ConversionJobStatusResponse,
+  type ConversionTargetFormat,
+} from '@bookorbit/types';
+import type { FastifyReply } from 'fastify';
+import { basename } from 'path';
+
+import { contentDispositionHeader } from '../../common/utils/content-disposition.utils';
+import { sendFileResponse } from '../../common/utils/file-range-response.utils';
+import { conversionConfig } from '../../config/config';
+import type { RequestUser } from '../../common/types/request-user';
+import { BookService } from '../book/book.service';
+import { resolveBookMimeType } from '../book/book-mime.utils';
+import { ConversionCacheService } from './conversion-cache.service';
+import { ConversionJobsRepository } from './conversion-jobs.repository';
+import { ConversionRunnerService } from './conversion-runner.service';
+import { ConversionWorkerClient } from './conversion-worker.client';
+import { ConversionSourceTooLargeError } from './conversion.errors';
+
+const REFLOWABLE_FORMATS = new Set(['epub', 'kepub', 'mobi', 'azw3', 'fb2']);
+const SOURCE_PREFERENCE = ['epub', 'mobi', 'azw3', 'fb2', 'pdf'];
+
+interface ConversionFile {
+  id: number;
+  format: string | null;
+  absolutePath: string;
+  sizeBytes: number | null;
+  fileHash: string | null;
+  mtimeMs: number;
+  role: string;
+}
+
+@Injectable()
+export class ConversionService {
+  constructor(
+    private readonly books: BookService,
+    private readonly repository: ConversionJobsRepository,
+    private readonly runner: ConversionRunnerService,
+    private readonly worker: ConversionWorkerClient,
+    private readonly cache: ConversionCacheService,
+    @Inject(conversionConfig.KEY) private readonly config: ConfigType<typeof conversionConfig>,
+  ) {}
+
+  async formats(bookId: number, user: RequestUser): Promise<BookFormatsResponse> {
+    await this.books.assertBookAccess(bookId, user);
+    const files = await this.books.listConversionFiles(bookId, user);
+    const workerReady = this.worker.isConfigured();
+
+    const options: BookFormatOption[] = CONVERSION_TARGET_FORMATS.filter((target) => this.config.enabledFormats.includes(target)).map((target) => {
+      const storedFile = files.find((file) => file.format === target) ?? null;
+      const source = storedFile ? null : this.pickSource(files, target);
+      return {
+        format: target,
+        fileId: storedFile?.id ?? null,
+        sizeBytes: storedFile?.sizeBytes ?? source?.sizeBytes ?? null,
+        stored: storedFile !== null,
+        convertible: storedFile === null && workerReady && source !== null,
+        lossy: source !== null && source.format === 'pdf' && REFLOWABLE_FORMATS.has(target),
+      };
+    });
+    options.sort((a, b) => Number(b.stored) - Number(a.stored));
+    return { options };
+  }
+
+  async convert(bookId: number, targetFormat: ConversionTargetFormat, user: RequestUser): Promise<{ jobId: number }> {
+    await this.books.assertBookAccess(bookId, user);
+    const files = await this.books.listConversionFiles(bookId, user);
+    if (files.some((file) => file.format === targetFormat)) throw new BadRequestException('Format is already available');
+
+    const source = this.pickSource(files, targetFormat);
+    if (!source?.format) throw new BadRequestException(`Cannot convert to ${targetFormat}`);
+    if (source.sizeBytes !== null && source.sizeBytes > this.config.maxSourceBytes) {
+      throw new ConversionSourceTooLargeError(`Source file exceeds ${this.config.maxSourceBytes} bytes`);
+    }
+
+    const outputPath = this.cache.cachePathFor(bookId, { fileId: source.id, fileHash: source.fileHash, mtimeMs: source.mtimeMs }, targetFormat);
+    const cached = await this.cache.find(outputPath);
+    const job = await this.repository.create({
+      bookId,
+      sourceFileId: source.id,
+      userId: user.id,
+      targetFormat,
+      status: cached ? 'completed' : 'queued',
+      outputPath: cached ?? null,
+      outputSizeBytes: null,
+      finishedAt: cached ? new Date() : null,
+    });
+    if (!cached) this.runner.enqueue(job.id);
+    return { jobId: job.id };
+  }
+
+  async status(bookId: number, jobId: number, user: RequestUser): Promise<ConversionJobStatusResponse> {
+    await this.books.assertBookAccess(bookId, user);
+    const job = await this.repository.findById(jobId);
+    if (!job || job.bookId !== bookId) throw new NotFoundException(`Conversion job ${jobId} not found`);
+    return {
+      id: job.id,
+      status: job.status as ConversionJobStatusResponse['status'],
+      targetFormat: job.targetFormat as ConversionTargetFormat,
+      error: job.errorMessage,
+    };
+  }
+
+  async download(bookId: number, format: string, user: RequestUser, reply: FastifyReply): Promise<{ jobId: number } | void> {
+    await this.books.assertBookAccess(bookId, user);
+    if (!isConversionTargetFormat(format)) throw new NotFoundException(`Format ${format} not found`);
+
+    const files = await this.books.listConversionFiles(bookId, user);
+    const stored = files.find((file) => file.format === format);
+    if (stored) {
+      this.streamFile(reply, stored.id, stored.absolutePath, stored.sizeBytes ?? 0, stored.mtimeMs, format);
+      return;
+    }
+
+    const latest = await this.repository.findLatestForBookAndFormat(bookId, format);
+    if (latest?.status === 'completed' && latest.outputPath) {
+      const path = await this.cache.find(latest.outputPath);
+      if (path) {
+        this.streamFile(reply, latest.id, path, latest.outputSizeBytes ?? 0, Date.now(), format);
+        return;
+      }
+    }
+    if (latest && (latest.status === 'queued' || latest.status === 'running')) {
+      reply.status(202);
+      return { jobId: latest.id };
+    }
+
+    const source = this.pickSource(files, format);
+    if (!source?.format) throw new NotFoundException(`Format ${format} not found`);
+    const job = await this.repository.create({
+      bookId,
+      sourceFileId: source.id,
+      userId: user.id,
+      targetFormat: format,
+      status: 'queued',
+    });
+    this.runner.enqueue(job.id);
+    reply.status(202);
+    return { jobId: job.id };
+  }
+
+  private pickSource(files: ConversionFile[], target: string): ConversionFile | null {
+    const candidates = files.filter((file) => file.format !== null && conversionTargetsFor(file.format).includes(target));
+    candidates.sort((a, b) => SOURCE_PREFERENCE.indexOf(a.format ?? '') - SOURCE_PREFERENCE.indexOf(b.format ?? ''));
+    return candidates[0] ?? null;
+  }
+
+  private streamFile(reply: FastifyReply, id: number, path: string, size: number, mtimeMs: number, format: string): void {
+    reply.header('Content-Disposition', contentDispositionHeader('attachment', basename(path), 'download'));
+    reply.type(resolveBookMimeType(format));
+    sendFileResponse(reply, { id, path, size, mtimeMs }, {});
+  }
+}

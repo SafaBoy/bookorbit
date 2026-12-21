@@ -2038,6 +2038,22 @@ export class BookRepository {
       .where(eq(bookFiles.bookId, bookId));
   }
 
+  async findConversionFilesForBook(bookId: number) {
+    return this.db
+      .select({
+        id: bookFiles.id,
+        format: bookFiles.format,
+        absolutePath: bookFiles.absolutePath,
+        sizeBytes: bookFiles.sizeBytes,
+        fileHash: bookFiles.fileHash,
+        mtime: bookFiles.mtime,
+        role: bookFiles.role,
+      })
+      .from(bookFiles)
+      .where(eq(bookFiles.bookId, bookId))
+      .orderBy(asc(bookFiles.sortOrder), asc(bookFiles.id));
+  }
+
   async findReadAloudAudioSource(bookId: number, fileId: number) {
     const jobs = schema.readAloudJobs;
     const [row] = await this.db
