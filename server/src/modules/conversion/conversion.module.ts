@@ -4,6 +4,7 @@ import { BookModule } from '../book/book.module';
 import { BookService } from '../book/book.service';
 import { JobsModule } from '../jobs/jobs.module';
 import { ConversionCacheService } from './conversion-cache.service';
+import { ConversionCleanupService } from './conversion-cleanup.service';
 import { ConversionController } from './conversion.controller';
 import { ConversionJobSource } from './conversion-job-source';
 import { ConversionJobsRepository } from './conversion-jobs.repository';
@@ -16,6 +17,7 @@ import { ConversionWorkerClient } from './conversion-worker.client';
   controllers: [ConversionController],
   providers: [
     ConversionCacheService,
+    ConversionCleanupService,
     ConversionJobsRepository,
     ConversionRunnerService,
     ConversionWorkerClient,
