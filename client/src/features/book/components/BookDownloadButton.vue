@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ChevronDown, Download } from '@lucide/vue'
+import { computed, onMounted, ref, toRef } from 'vue'
+import { ChevronDown, Download, Loader2 } from '@lucide/vue'
 import { isAudioFormat } from '@bookorbit/types'
-import type { BookDetailFile } from '@bookorbit/types'
+import type { BookDetailFile, BookFormatOption } from '@bookorbit/types'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import BookFormatChip from '@/features/book/components/BookFormatChip.vue'
 import { fileFormatKey, rankedContentFiles } from '@/features/book/lib/book-formats'
 import { useBookDownload } from '@/features/book/composables/useBookDownload'
+import { useBookFormats } from '@/features/book/composables/useBookFormats'
 import { useI18n } from 'vue-i18n'
 import { formatBytes as formatFileSize } from '@/lib/formatting'
 
@@ -20,7 +21,14 @@ const props = defineProps<{
   formatPriority?: string[] | null
 }>()
 
-const { isDownloading, downloadFile, downloadAudiolessEpub, exportBooks } = useBookDownload()
+const { isDownloading, downloadFile, downloadAudiolessEpub, exportBooks, convertAndDownload } = useBookDownload()
+const { options: formatOptions, load: loadFormats } = useBookFormats(toRef(props, 'bookId'))
+const convertOptions = computed(() => formatOptions.value.filter((option) => option.convertible && !option.stored))
+const convertingFormat = ref<string | null>(null)
+
+onMounted(() => {
+  void loadFormats()
+})
 
 const readableFiles = computed(() => rankedContentFiles(props.files, props.formatPriority))
 const audiolessEpubFiles = computed(() => readableFiles.value.filter((f) => f.format?.toLowerCase() === 'epub' && f.mediaOverlay?.available))
@@ -35,6 +43,7 @@ const isMultiTrackAudio = computed(() => {
 const nonAudioFiles = computed(() => readableFiles.value.filter((f) => !isAudioFormat(f.format!)))
 
 const hasMultiple = computed(() => {
+  if (convertOptions.value.length > 0) return true
   if (isMultiTrackAudio.value) return nonAudioFiles.value.length > 0
   return readableFiles.value.length > 1 || audiolessEpubFiles.value.length > 0
 })
@@ -69,6 +78,15 @@ function handleExportPrimary() {
     return
   }
   exportBooks([props.bookId], false)
+}
+
+async function handleConvertDownload(option: BookFormatOption) {
+  convertingFormat.value = option.format
+  try {
+    await convertAndDownload(props.bookId, option.format)
+  } finally {
+    convertingFormat.value = null
+  }
 }
 </script>
 
@@ -172,6 +190,30 @@ function handleExportPrimary() {
         >
           <Download class="size-3.5 shrink-0" />
           <span>{{ t('book.download.primaryOnlyZip') }}</span>
+        </button>
+      </template>
+
+      <template v-if="convertOptions.length > 0">
+        <div class="my-1 border-t border-border" />
+        <div class="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          {{ t('book.download.convertSection') }}
+        </div>
+        <button
+          v-for="option in convertOptions"
+          :key="`convert-${option.format}`"
+          class="flex w-full items-center gap-2.5 px-2 py-1.5 rounded-xs text-sm hover:bg-muted transition-colors disabled:opacity-50"
+          :disabled="isDownloading"
+          :title="option.lossy ? t('book.download.lossyHint') : undefined"
+          @click="handleConvertDownload(option)"
+        >
+          <Loader2 v-if="convertingFormat === option.format" class="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          <Download v-else class="size-3.5 shrink-0" />
+          <span class="flex-1 text-left text-muted-foreground text-xs truncate">{{
+            t('book.download.convertAction', { format: option.format.toUpperCase() })
+          }}</span>
+          <span v-if="convertingFormat === option.format" class="text-[10px] text-muted-foreground shrink-0">{{
+            t('book.download.converting', { format: option.format.toUpperCase() })
+          }}</span>
         </button>
       </template>
     </PopoverContent>

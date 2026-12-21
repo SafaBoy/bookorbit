@@ -1,13 +1,18 @@
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 import { toast } from 'vue-sonner'
 
 import { i18n } from '@/i18n'
 import { formatPercent } from '@/i18n/formatters'
+import { apiJson, jsonBody } from '@/lib/api-json'
 import type { DownloadProgress } from '@/lib/download'
 import { downloadFromUrl } from '@/lib/download'
 import { formatBytes } from '@/lib/formatting'
+import type { ConversionJobStatusResponse } from '@bookorbit/types'
 
 type ExportScope = 'primary' | 'all' | 'audio'
+
+const CONVERSION_POLL_INTERVAL_MS = 2000
+const CONVERSION_POLL_TIMEOUT_MS = 10 * 60 * 1000
 
 // Reached through the global instance rather than `useI18n()` because `useBookDownload` is also
 // called from inside other composables, where there is no setup scope to bind to.
@@ -60,6 +65,11 @@ function createDownloadToast(pendingMessage: string, showImmediately: boolean) {
 export function useBookDownload() {
   const isDownloading = ref(false)
 
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
+  if (getCurrentScope()) {
+    onScopeDispose(() => clearTimeout(pollTimer))
+  }
+
   async function downloadFile(fileId: number): Promise<void> {
     const progress = createDownloadToast(t('book.download.preparing'), false)
     isDownloading.value = true
@@ -103,5 +113,58 @@ export function useBookDownload() {
     }
   }
 
-  return { isDownloading, downloadFile, downloadAudiolessEpub, exportBooks }
+  async function waitForConversion(bookId: number, jobId: number): Promise<boolean> {
+    const deadline = Date.now() + CONVERSION_POLL_TIMEOUT_MS
+
+    return new Promise((resolve) => {
+      const poll = async () => {
+        if (Date.now() >= deadline) {
+          resolve(false)
+          return
+        }
+        try {
+          const job = await apiJson<ConversionJobStatusResponse>(
+            `/api/v1/books/${bookId}/conversions/${jobId}`,
+            undefined,
+            'book.download.convertFailed',
+          )
+          if (job.status === 'completed') {
+            resolve(true)
+            return
+          }
+          if (job.status === 'failed' || job.status === 'cancelled') {
+            resolve(false)
+            return
+          }
+        } catch {
+          resolve(false)
+          return
+        }
+        pollTimer = setTimeout(poll, CONVERSION_POLL_INTERVAL_MS)
+      }
+      pollTimer = setTimeout(poll, CONVERSION_POLL_INTERVAL_MS)
+    })
+  }
+
+  async function convertAndDownload(bookId: number, targetFormat: string): Promise<void> {
+    isDownloading.value = true
+    try {
+      const { jobId } = await apiJson<{ jobId: number }>(
+        `/api/v1/books/${bookId}/convert`,
+        jsonBody('POST', { targetFormat }),
+        'book.download.convertFailed',
+      )
+      if (!(await waitForConversion(bookId, jobId))) {
+        toast.error(t('book.download.convertFailed'))
+        return
+      }
+      await downloadFromUrl(`/api/v1/books/${bookId}/download/${targetFormat}`, 'book')
+    } catch {
+      toast.error(t('book.download.convertFailed'))
+    } finally {
+      isDownloading.value = false
+    }
+  }
+
+  return { isDownloading, downloadFile, downloadAudiolessEpub, exportBooks, convertAndDownload }
 }

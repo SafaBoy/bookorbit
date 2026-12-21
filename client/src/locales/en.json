@@ -7694,7 +7694,13 @@
       "textOnlyEpub": "Text-only EPUB",
       "textOnlyEpubHint": "Download a narration-free EPUB while preserving reading anchors.",
       "originalNarrated": "Original EPUB with narration",
-      "originalNarratedEpub": "Original EPUB with narration"
+      "originalNarratedEpub": "Original EPUB with narration",
+      "convertSection": "Convert to",
+      "convertAction": "Convert to {format}",
+      "converting": "Converting to {format}...",
+      "convertFailed": "Conversion failed",
+      "formatsFailed": "Could not load available formats",
+      "lossyHint": "Layout may be lost when converting from PDF"
     },
     "sort": {
       "moveUp": "Move up",

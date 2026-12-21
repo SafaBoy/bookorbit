@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DownloadProgress } from '@/lib/download'
+
+const apiJsonMock = vi.hoisted(() => vi.fn())
 
 const toastMock = vi.hoisted(() => ({
   loading: vi.fn<(message: string, data?: { id?: string | number }) => string>().mockReturnValue('toast-id'),
@@ -19,6 +21,11 @@ vi.mock('vue-sonner', () => ({
 }))
 
 vi.mock('@/lib/download', () => downloadMock)
+
+vi.mock('@/lib/api-json', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api-json')>()),
+  apiJson: apiJsonMock,
+}))
 
 /** The copy assertions below are English, so pin the locale rather than trusting the default. */
 async function loadComposable() {
@@ -279,5 +286,85 @@ describe('useBookDownload progress reporting', () => {
     expect(toastMock.error).toHaveBeenCalledWith('Download failed')
     expect(toastMock.dismiss).toHaveBeenCalledWith('toast-id')
     expect(isDownloading.value).toBe(false)
+  })
+})
+
+describe('useBookDownload conversion', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    toastMock.loading.mockClear()
+    toastMock.loading.mockReturnValue('toast-id')
+    toastMock.dismiss.mockClear()
+    toastMock.error.mockClear()
+    downloadMock.downloadFromUrl.mockClear()
+    downloadMock.downloadFromUrl.mockResolvedValue(undefined)
+    apiJsonMock.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('converts, polls until the job completes, then downloads the target format', async () => {
+    apiJsonMock
+      .mockResolvedValueOnce({ jobId: 9 })
+      .mockResolvedValueOnce({ id: 9, status: 'running', targetFormat: 'pdf', error: null })
+      .mockResolvedValueOnce({ id: 9, status: 'completed', targetFormat: 'pdf', error: null })
+
+    const useBookDownload = await loadComposable()
+    const { convertAndDownload } = useBookDownload()
+
+    const pending = convertAndDownload(5, 'pdf')
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(2000)
+    await pending
+
+    const [url, init] = apiJsonMock.mock.calls[0] ?? []
+    expect(url).toBe('/api/v1/books/5/convert')
+    expect((init as RequestInit | undefined)?.method).toBe('POST')
+    expect((init as RequestInit | undefined)?.body).toBe(JSON.stringify({ targetFormat: 'pdf' }))
+    expect(apiJsonMock.mock.calls[1]?.[0]).toBe('/api/v1/books/5/conversions/9')
+    expect(apiJsonMock.mock.calls[2]?.[0]).toBe('/api/v1/books/5/conversions/9')
+    expect(downloadMock.downloadFromUrl).toHaveBeenCalledWith('/api/v1/books/5/download/pdf', 'book')
+    expect(toastMock.error).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed conversion and stops polling', async () => {
+    apiJsonMock.mockResolvedValueOnce({ jobId: 9 }).mockResolvedValueOnce({ id: 9, status: 'failed', targetFormat: 'pdf', error: 'tool missing' })
+
+    const useBookDownload = await loadComposable()
+    const { convertAndDownload, isDownloading } = useBookDownload()
+
+    const pending = convertAndDownload(5, 'pdf')
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(2000)
+    await pending
+
+    expect(toastMock.error).toHaveBeenCalledWith('Conversion failed')
+    expect(apiJsonMock).toHaveBeenCalledTimes(2)
+    expect(isDownloading.value).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(apiJsonMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops polling after the conversion timeout', async () => {
+    apiJsonMock.mockResolvedValueOnce({ jobId: 9 }).mockResolvedValue({ id: 9, status: 'running', targetFormat: 'pdf', error: null })
+
+    const useBookDownload = await loadComposable()
+    const { convertAndDownload } = useBookDownload()
+
+    const pending = convertAndDownload(5, 'pdf')
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(11 * 60 * 1000)
+    await pending
+
+    expect(toastMock.error).toHaveBeenCalledWith('Conversion failed')
+    const callsAtTimeout = apiJsonMock.mock.calls.length
+
+    await vi.advanceTimersByTimeAsync(10 * 1000)
+    expect(apiJsonMock).toHaveBeenCalledTimes(callsAtTimeout)
   })
 })
