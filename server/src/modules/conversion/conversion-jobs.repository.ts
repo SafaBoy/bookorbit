@@ -4,7 +4,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
-import { bookMetadata, conversionJobs, type ConversionJobRow } from '../../db/schema';
+import { bookFiles, bookMetadata, conversionJobs, libraryFolders, users, type ConversionJobRow } from '../../db/schema';
 
 const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled'];
 const ERROR_MESSAGE_MAX_LENGTH = 2000;
@@ -75,22 +75,27 @@ export class ConversionJobsRepository {
 
   async listForJobSource(input: {
     ownerId: number | null;
-    status: string | null;
+    statuses: string[] | null;
     afterId: number | null;
     limit: number;
-  }): Promise<Array<ConversionJobRow & { bookTitle: string }>> {
+  }): Promise<Array<ConversionJobRow & { bookTitle: string; libraryId: number | null; requesterName: string | null }>> {
     const conditions: SQL[] = [];
     if (input.ownerId !== null) conditions.push(eq(conversionJobs.userId, input.ownerId));
-    if (input.status !== null) conditions.push(eq(conversionJobs.status, input.status));
+    if (input.statuses !== null) conditions.push(inArray(conversionJobs.status, input.statuses));
     if (input.afterId !== null) conditions.push(gt(conversionJobs.id, input.afterId));
 
     const rows = await this.db
       .select({
         ...getTableColumns(conversionJobs),
         bookTitle: sql<string>`coalesce(${bookMetadata.title}, '')`,
+        libraryId: libraryFolders.libraryId,
+        requesterName: users.name,
       })
       .from(conversionJobs)
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, conversionJobs.bookId))
+      .leftJoin(bookFiles, eq(bookFiles.id, conversionJobs.sourceFileId))
+      .leftJoin(libraryFolders, eq(libraryFolders.id, bookFiles.libraryFolderId))
+      .leftJoin(users, eq(users.id, conversionJobs.userId))
       .where(and(...conditions))
       .orderBy(asc(conversionJobs.id))
       .limit(input.limit);

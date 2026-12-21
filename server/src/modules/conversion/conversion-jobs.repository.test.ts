@@ -127,15 +127,15 @@ describe('ConversionJobsRepository', () => {
     const db = mockDb({ selectResults: [rows, []] });
     const repo = new ConversionJobsRepository(db as never);
 
-    expect(await repo.listForJobSource({ ownerId: 2, status: null, afterId: null, limit: 50 })).toBe(rows);
+    expect(await repo.listForJobSource({ ownerId: 2, statuses: null, afterId: null, limit: 50 })).toBe(rows);
     const builder = db.select.mock.results[0]!.value;
     expect(builder.leftJoin).toHaveBeenCalled();
     expect(renderSql(builder.where.mock.calls[0]![0])).toContain('user_id');
 
-    await repo.listForJobSource({ ownerId: null, status: 'failed', afterId: 4, limit: 10 });
+    await repo.listForJobSource({ ownerId: null, statuses: ['failed'], afterId: 4, limit: 10 });
     const scopedSql = renderSql(db.select.mock.results[1]!.value.where.mock.calls[0]![0]);
     expect(scopedSql).not.toContain('user_id');
-    expect(scopedSql).toContain('"status" =');
+    expect(scopedSql).toContain('"status" in');
     expect(scopedSql).toContain('"id" >');
   });
 
