@@ -151,6 +151,26 @@ describe('EmailProviderResolver', () => {
       await expect(resolver.resolve(mockUser, 99)).rejects.toThrow();
     });
 
+    it('should carry the provider kind, api fields and from identity for an api provider', async () => {
+      (providerService.getProviderWithDecryptedPassword as vi.Mock).mockResolvedValue({
+        ...mockProvider,
+        providerType: 'resend',
+        apiDomain: null,
+        apiRegion: null,
+        plainPassword: 're_test',
+        fromAddress: 'books@x.dev',
+      });
+
+      const result = await resolver.resolve(mockUser, 10);
+
+      expect(result.config.kind).toBe('resend');
+      expect(result.config.password).toBe('re_test');
+      expect(result.config.apiDomain).toBeNull();
+      expect(result.config.fromAddress).toBe('books@x.dev');
+      expect(result.config.host).toBe('smtp.test.com');
+      expect(result.config.port).toBe(587);
+    });
+
     it('should treat providerId=0 as an explicit provider selection (not as missing)', async () => {
       (providerService.getProviderWithDecryptedPassword as vi.Mock).mockResolvedValue({ ...mockProvider, id: 0 });
 

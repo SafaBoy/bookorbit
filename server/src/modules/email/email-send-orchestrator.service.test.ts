@@ -18,6 +18,7 @@ import type { RequestUser } from '../../common/types/request-user';
 import type { SendBookDto } from './dto/send-book.dto';
 import * as fs from 'fs';
 import { KINDLE_CONVERT_SUBJECT } from './email-send.constants';
+import { MailTransportError } from './transports/mail-transport';
 import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
 
 vi.mock('fs');
@@ -122,7 +123,7 @@ describe('EmailSendOrchestrator', () => {
         },
         {
           provide: EmailTransportService,
-          useValue: { buildTransporter: vi.fn().mockReturnValue({ sendMail: vi.fn().mockResolvedValue({}) }) },
+          useValue: { buildTransporter: vi.fn().mockReturnValue({ sendMail: vi.fn().mockResolvedValue({}) }), createTransport: vi.fn() },
         },
         {
           provide: EmailBookAccessService,
@@ -273,11 +274,15 @@ describe('EmailSendOrchestrator', () => {
   });
 
   describe('dispatchSend', () => {
-    let mockTransporter: { sendMail: vi.Mock };
+    let mockTransport: { kind: string; send: vi.Mock; verify: vi.Mock };
 
     beforeEach(() => {
-      mockTransporter = { sendMail: vi.fn().mockResolvedValue({ messageId: '123' }) };
-      (transportService.buildTransporter as vi.Mock).mockReturnValue(mockTransporter);
+      mockTransport = {
+        kind: 'smtp',
+        send: vi.fn().mockResolvedValue({ messageId: '123', providerResponse: null }),
+        verify: vi.fn(),
+      };
+      (transportService.createTransport as vi.Mock).mockReturnValue(mockTransport);
     });
 
     it('uses the streamed file path for the attachment filename when relPath is stale', async () => {
@@ -286,12 +291,14 @@ describe('EmailSendOrchestrator', () => {
 
       await (orchestrator as any).dispatchSend(400, {}, task, file, 'Subject', 'Body', 0);
 
-      expect(fs.createReadStream).toHaveBeenCalledWith('/library/Author/new.epub');
-      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
+      expect(mockTransport.send).toHaveBeenCalledWith(
         expect.objectContaining({
-          attachments: [{ filename: 'new.epub', content: expect.any(Readable) }],
+          attachments: [{ filename: 'new.epub', open: expect.any(Function) }],
         }),
       );
+      const message = mockTransport.send.mock.calls[0][0];
+      await message.attachments[0].open();
+      expect(fs.createReadStream).toHaveBeenCalledWith('/library/Author/new.epub');
     });
 
     it('should send email and mark log as sent', async () => {
@@ -300,7 +307,7 @@ describe('EmailSendOrchestrator', () => {
 
       await (orchestrator as any).dispatchSend(400, {}, task, file, 'Subject', 'Body', 0);
 
-      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
+      expect(mockTransport.send).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'test@test.com',
           subject: 'Subject',
@@ -313,7 +320,7 @@ describe('EmailSendOrchestrator', () => {
     it('should retry on failure', async () => {
       vi.useFakeTimers();
       vi.spyOn(global, 'setTimeout');
-      mockTransporter.sendMail.mockRejectedValueOnce(Object.assign(new Error('SMTP Error'), { command: 'MAIL FROM' }));
+      mockTransport.send.mockRejectedValueOnce(Object.assign(new Error('SMTP Error'), { command: 'MAIL FROM' }));
       (sendLogService.markFailed as vi.Mock).mockResolvedValue({ isFinal: false });
 
       const task = { recipientEmail: 'test@test.com' } as any;
@@ -332,7 +339,7 @@ describe('EmailSendOrchestrator', () => {
 
       await (orchestrator as any).dispatchSend(400, {}, task, file, 'Original', 'Body', 0);
 
-      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
+      expect(mockTransport.send).toHaveBeenCalledWith(
         expect.objectContaining({
           subject: KINDLE_CONVERT_SUBJECT,
         }),
@@ -345,9 +352,9 @@ describe('EmailSendOrchestrator', () => {
 
       await (orchestrator as any).dispatchSend(400, { fromName: 'BookOrbit Bot', fromAddress: 'bot@example.com' }, task, file, 'Subject', 'Body', 0);
 
-      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
+      expect(mockTransport.send).toHaveBeenCalledWith(
         expect.objectContaining({
-          from: 'BookOrbit Bot <bot@example.com>',
+          from: { name: 'BookOrbit Bot', address: 'bot@example.com' },
         }),
       );
     });
@@ -377,7 +384,7 @@ describe('EmailSendOrchestrator', () => {
     it('should not retry if isFinal is true', async () => {
       vi.useFakeTimers();
       vi.spyOn(global, 'setTimeout');
-      mockTransporter.sendMail.mockRejectedValueOnce(Object.assign(new Error('SMTP Error'), { command: 'MAIL FROM' }));
+      mockTransport.send.mockRejectedValueOnce(Object.assign(new Error('SMTP Error'), { command: 'MAIL FROM' }));
       (sendLogService.markFailed as vi.Mock).mockResolvedValue({ isFinal: true });
 
       const task = { recipientEmail: 'test@test.com' } as any;
@@ -386,6 +393,40 @@ describe('EmailSendOrchestrator', () => {
       await (orchestrator as any).dispatchSend(400, {}, task, file, 'Subject', 'Body', 0);
 
       expect(sendLogService.markFailed).toHaveBeenCalledWith(400, 'SMTP Error', 0);
+      expect(setTimeout).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('should retry a 429 from an API transport', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(global, 'setTimeout');
+      mockTransport.kind = 'resend';
+      mockTransport.send.mockRejectedValueOnce(new MailTransportError('rate limited', { retryable: true, statusCode: 429 }));
+      (sendLogService.markFailed as vi.Mock).mockResolvedValue({ isFinal: false });
+
+      const task = { recipientEmail: 'test@test.com' } as any;
+      const file = { absolutePath: '/test.epub', relPath: 'test.epub' } as any;
+
+      await (orchestrator as any).dispatchSend(400, {}, task, file, 'Subject', 'Body', 0);
+
+      expect(sendLogService.markFailed).toHaveBeenCalledWith(400, 'rate limited', 0);
+      expect(setTimeout).toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('should not retry a timeout after the request was sent', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(global, 'setTimeout');
+      mockTransport.kind = 'resend';
+      mockTransport.send.mockRejectedValueOnce(new MailTransportError('Provider took too long', { retryable: false, indeterminate: true }));
+      (sendLogService.markFailed as vi.Mock).mockResolvedValue({ isFinal: true });
+
+      const task = { recipientEmail: 'test@test.com' } as any;
+      const file = { absolutePath: '/test.epub', relPath: 'test.epub' } as any;
+
+      await (orchestrator as any).dispatchSend(400, {}, task, file, 'Subject', 'Body', 0);
+
+      expect(sendLogService.markFailed).toHaveBeenCalledWith(400, 'Provider took too long', 2);
       expect(setTimeout).not.toHaveBeenCalled();
       vi.useRealTimers();
     });

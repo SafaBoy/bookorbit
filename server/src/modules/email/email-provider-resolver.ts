@@ -1,13 +1,14 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 
+import type { EmailProviderKind } from '@bookorbit/types';
 import type { RequestUser } from '../../common/types/request-user';
 import type { EmailProvider } from '../../db/schema';
 import { EmailPreferencesService } from './email-preferences.service';
 import { EmailProviderService } from './email-provider.service';
-import type { SmtpConfig } from './email-transport.service';
+import type { TransportConfig } from './transports/mail-transport';
 
 export interface ResolvedSmtp {
-  config: SmtpConfig;
+  config: TransportConfig;
   providerId: number | null;
 }
 
@@ -47,6 +48,7 @@ export class EmailProviderResolver {
   private fromProvider(provider: EmailProvider & { plainPassword: string | null }): ResolvedSmtp {
     return {
       config: {
+        kind: provider.providerType as EmailProviderKind,
         host: provider.host,
         port: provider.port,
         username: provider.username,
@@ -57,6 +59,8 @@ export class EmailProviderResolver {
         ssl: provider.ssl,
         startTls: provider.startTls,
         tlsRejectUnauthorized: provider.tlsRejectUnauthorized,
+        apiDomain: provider.apiDomain,
+        apiRegion: provider.apiRegion,
       },
       providerId: provider.id,
     };

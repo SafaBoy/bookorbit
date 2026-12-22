@@ -11,16 +11,19 @@ describe('SystemMailService', () => {
   let service: SystemMailService;
   let repo: { findSystemProvider: ReturnType<typeof vi.fn> };
   let encryption: { decrypt: ReturnType<typeof vi.fn> };
-  let transport: { buildTransporter: ReturnType<typeof vi.fn> };
+  let transport: { createTransport: ReturnType<typeof vi.fn> };
   let config: { get: ReturnType<typeof vi.fn> };
-  let transporter: { sendMail: ReturnType<typeof vi.fn> };
+  let mailTransport: { send: ReturnType<typeof vi.fn> };
 
   const provider = {
     id: 3,
+    providerType: 'smtp',
     host: 'smtp.example.com',
     port: 587,
     username: 'smtp-user',
     passwordEnc: 'enc-password',
+    apiDomain: null,
+    apiRegion: null,
     auth: true,
     ssl: false,
     startTls: true,
@@ -30,8 +33,8 @@ describe('SystemMailService', () => {
   };
 
   beforeEach(async () => {
-    transporter = {
-      sendMail: vi.fn().mockResolvedValue({ messageId: 'abc123' }),
+    mailTransport = {
+      send: vi.fn().mockResolvedValue({ messageId: 'abc123', providerResponse: null }),
     };
     repo = {
       findSystemProvider: vi.fn().mockResolvedValue([provider]),
@@ -40,7 +43,7 @@ describe('SystemMailService', () => {
       decrypt: vi.fn().mockReturnValue('decrypted-password'),
     };
     transport = {
-      buildTransporter: vi.fn().mockReturnValue(transporter),
+      createTransport: vi.fn().mockReturnValue(mailTransport),
     };
     config = {
       get: vi.fn((key: string) => {
@@ -75,24 +78,27 @@ describe('SystemMailService', () => {
   it('sends a password reset email using the configured provider', async () => {
     await service.sendPasswordReset('user@example.com', 'User', 'raw-token');
 
-    expect(transport.buildTransporter).toHaveBeenCalledWith({
-      host: 'smtp.example.com',
-      port: 587,
-      username: 'smtp-user',
-      password: 'decrypted-password',
-      auth: true,
-      ssl: false,
-      startTls: true,
-      tlsRejectUnauthorized: true,
-    });
-    expect(transporter.sendMail).toHaveBeenCalledWith(
+    expect(transport.createTransport).toHaveBeenCalledWith(
       expect.objectContaining({
-        from: 'BookOrbit <no-reply@example.com>',
+        kind: 'smtp',
+        host: 'smtp.example.com',
+        port: 587,
+        username: 'smtp-user',
+        password: 'decrypted-password',
+        auth: true,
+        ssl: false,
+        startTls: true,
+        tlsRejectUnauthorized: true,
+      }),
+    );
+    expect(mailTransport.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: { name: 'BookOrbit', address: 'no-reply@example.com' },
         to: 'user@example.com',
         subject: 'Reset your password',
       }),
     );
-    expect(transporter.sendMail).toHaveBeenCalledWith(
+    expect(mailTransport.send).toHaveBeenCalledWith(
       expect.objectContaining({
         text: expect.stringContaining('http://localhost:3000/reset-password?token=raw-token'),
       }),
@@ -102,11 +108,11 @@ describe('SystemMailService', () => {
   it('throws when no system provider is configured at send time', async () => {
     repo.findSystemProvider.mockResolvedValue([]);
     await expect(service.sendPasswordReset('user@example.com', 'User', 'raw-token')).rejects.toThrow(ServiceUnavailableException);
-    expect(transport.buildTransporter).not.toHaveBeenCalled();
+    expect(transport.createTransport).not.toHaveBeenCalled();
   });
 
   it('throws when SMTP delivery fails', async () => {
-    transporter.sendMail.mockRejectedValue(new Error('smtp timeout'));
+    mailTransport.send.mockRejectedValue(new Error('smtp timeout'));
     await expect(service.sendPasswordReset('user@example.com', 'User', 'raw-token')).rejects.toThrow(ServiceUnavailableException);
   });
 });

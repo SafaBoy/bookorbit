@@ -1,5 +1,4 @@
 import { ForbiddenException, BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
-import type { Readable } from 'stream';
 import { createReadStream } from 'fs';
 import { openDeliveryStream } from '../book/delivery-stream';
 import type { DeliveryArtifactMetadata, EmailSendAccepted } from '@bookorbit/types';
@@ -29,6 +28,7 @@ import { EmailSendLogService, SEND_RETRY_DELAYS_MS } from './email-send-log.serv
 import { EmailTemplateContextService } from './email-template-context.service';
 import { EmailTemplateService } from './email-template.service';
 import { EmailTransportService } from './email-transport.service';
+import { MailTransportError, type OutboundMailMessage } from './transports/mail-transport';
 import { renderTemplate } from './email-template-renderer';
 import type { SendBookDto } from './dto/send-book.dto';
 
@@ -292,7 +292,7 @@ export class EmailSendOrchestrator {
 
   private async dispatchSend(
     logId: number,
-    smtpConfig: Awaited<ReturnType<EmailProviderResolver['resolve']>>['config'],
+    config: Awaited<ReturnType<EmailProviderResolver['resolve']>>['config'],
     task: SendTask,
     file: BookFile,
     subject: string,
@@ -300,7 +300,6 @@ export class EmailSendOrchestrator {
     attemptCount: number,
   ) {
     let attachment: { path: string; cleanup: () => Promise<void>; artifact?: DeliveryArtifact } | undefined;
-    let attachmentStream: Readable | undefined;
     let accepted = false;
     let smtpStarted = false;
     try {
@@ -323,15 +322,11 @@ export class EmailSendOrchestrator {
           dispatchPhase: 'prepared',
           deliveryMetadata: task.capturedArtifact,
         });
-      const transporter = this.transportService.buildTransporter(smtpConfig);
+      const transport = this.transportService.createTransport(config);
       const effectiveSubject = task.deviceType === 'kindle' ? KINDLE_CONVERT_SUBJECT : subject;
-      const from = this.buildFromHeader(smtpConfig.fromName, smtpConfig.fromAddress);
 
-      attachmentStream = attachment.artifact ? await openDeliveryStream(attachment.artifact) : createReadStream(attachment.path);
-      if (this.artifacts) await this.sendLogService.updateDelivery(logId, { dispatchPhase: 'smtp_started' });
-      smtpStarted = true;
-      await transporter.sendMail({
-        ...(from ? { from } : {}),
+      const message: OutboundMailMessage = {
+        from: { name: config.fromName, address: config.fromAddress?.trim() ?? '' },
         to: task.recipientEmail,
         subject: effectiveSubject,
         text: bodyText,
@@ -341,10 +336,18 @@ export class EmailSendOrchestrator {
               attachment.artifact?.actualVariant === 'audioless_epub'
                 ? this.buildAttachmentFilename(file).replace(/\.epub$/i, ' - Text Only.epub')
                 : this.buildAttachmentFilename(file),
-            content: attachmentStream,
+            open: () =>
+              attachment?.artifact
+                ? openDeliveryStream(attachment.artifact)
+                : Promise.resolve(createReadStream(attachment?.path ?? file.absolutePath)),
           },
         ],
-      });
+      };
+
+      // Phase names are persisted history: treat smtp_* as "handed to transport" / "provider accepted".
+      if (this.artifacts) await this.sendLogService.updateDelivery(logId, { dispatchPhase: 'smtp_started' });
+      smtpStarted = true;
+      await transport.send(message);
 
       accepted = true;
       if (this.artifacts) await this.sendLogService.updateDelivery(logId, { dispatchPhase: 'smtp_accepted' });
@@ -365,8 +368,12 @@ export class EmailSendOrchestrator {
       const attempt = attemptCount + 1;
 
       const transportCommand = (error as { command?: string }).command;
-      const indeterminate = accepted || (smtpStarted && (!transportCommand || transportCommand === 'DATA'));
-      const permanent = !smtpStarted || indeterminate || error instanceof BadRequestException || error instanceof ForbiddenException;
+      const transportError = error instanceof MailTransportError ? error : null;
+      const indeterminate =
+        accepted || transportError?.options.indeterminate === true || (smtpStarted && (!transportCommand || transportCommand === 'DATA'));
+      const permanent = transportError
+        ? !transportError.options.retryable || transportError.options.indeterminate === true
+        : !smtpStarted || indeterminate || error instanceof BadRequestException || error instanceof ForbiddenException;
       if (this.artifacts)
         await this.sendLogService
           .updateDelivery(logId, {
@@ -387,7 +394,7 @@ export class EmailSendOrchestrator {
         this.logger.warn(
           `[${EMAIL_DISPATCH_EVENT}] [fail] logId=${logId} attempt=${attempt} willRetry=true retryDelayMs=${delayMs} errorClass=${errorClass} error="${errorMessage}" - dispatch failed`,
         );
-        const retryTimer = setTimeout(() => void this.dispatchSend(logId, smtpConfig, task, file, subject, bodyText, attemptCount + 1), delayMs);
+        const retryTimer = setTimeout(() => void this.dispatchSend(logId, config, task, file, subject, bodyText, attemptCount + 1), delayMs);
         if (typeof retryTimer.unref === 'function') {
           retryTimer.unref();
         }
@@ -407,7 +414,6 @@ export class EmailSendOrchestrator {
           .catch(() => {});
       }
     } finally {
-      attachmentStream?.destroy();
       await attachment?.cleanup().catch(() => undefined);
     }
   }
@@ -456,16 +462,6 @@ export class EmailSendOrchestrator {
 
   private buildAttachmentFilename(file: BookFile): string {
     return basename(file.absolutePath);
-  }
-
-  private buildFromHeader(fromName: string | null | undefined, fromAddress: string | null | undefined): string | undefined {
-    const normalizedAddress = fromAddress?.trim();
-    if (!normalizedAddress) return undefined;
-
-    const normalizedName = fromName?.trim();
-    if (!normalizedName) return normalizedAddress;
-
-    return `${normalizedName} <${normalizedAddress}>`;
   }
 
   private getErrorClass(error: unknown): string {

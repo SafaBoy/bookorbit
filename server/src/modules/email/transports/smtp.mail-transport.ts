@@ -20,7 +20,7 @@ export function createSmtpTransport(transporter: Transporter): MailTransport {
           )
         : undefined;
       const info = await transporter.sendMail({
-        from: formatFrom(message.from),
+        ...(message.from.address ? { from: formatFrom(message.from) } : {}),
         to: message.to,
         subject: message.subject,
         text: message.text,

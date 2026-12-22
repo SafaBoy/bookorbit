@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { isApiProviderKind } from '@bookorbit/types';
 import * as nodemailer from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import type { Transporter } from 'nodemailer';
 
-import { MailTransportError, type MailTransport, type TransportConfig } from './transports/mail-transport';
+import type { MailTransport, TransportConfig } from './transports/mail-transport';
+import { createApiTransport } from './transports/api-transports';
 import { createSmtpTransport } from './transports/smtp.mail-transport';
 
 export interface SmtpConfig {
@@ -44,9 +46,9 @@ export class EmailTransportService {
   }
 
   createTransport(config: TransportConfig): MailTransport {
-    if (config.kind === 'smtp') {
+    if (!isApiProviderKind(config.kind)) {
       return createSmtpTransport(this.buildTransporter(config));
     }
-    throw new MailTransportError('No transport for ' + config.kind, { retryable: false });
+    return createApiTransport(config);
   }
 }

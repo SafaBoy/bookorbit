@@ -146,23 +146,46 @@ describe('EmailTransportService', () => {
     expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({ host: 'smtp.test.com', port: 587, requireTLS: true }));
   });
 
-  it('rejects a kind that has no adapter yet', () => {
-    expect(() =>
-      service.createTransport({
-        kind: 'resend',
-        fromName: null,
-        fromAddress: null,
-        host: '',
-        port: 587,
-        username: null,
-        password: 're_test',
-        auth: true,
-        ssl: false,
-        startTls: true,
-        tlsRejectUnauthorized: true,
-        apiDomain: null,
-        apiRegion: null,
-      }),
-    ).toThrow('No transport for resend');
+  it('creates a native transport for an API kind', () => {
+    const transport = service.createTransport({
+      kind: 'resend',
+      fromName: null,
+      fromAddress: null,
+      host: '',
+      port: 587,
+      username: null,
+      password: 're_test',
+      auth: true,
+      ssl: false,
+      startTls: true,
+      tlsRejectUnauthorized: true,
+      apiDomain: null,
+      apiRegion: null,
+    });
+
+    expect(transport.kind).toBe('resend');
+  });
+
+  it('routes an SMTP-only service kind through the SMTP wrapper', () => {
+    (nodemailer.createTransport as vi.Mock).mockReturnValue({});
+
+    const transport = service.createTransport({
+      kind: 'sendpulse',
+      fromName: null,
+      fromAddress: null,
+      host: 'smtp-pulse.com',
+      port: 465,
+      username: 'user',
+      password: 'pass',
+      auth: true,
+      ssl: true,
+      startTls: false,
+      tlsRejectUnauthorized: true,
+      apiDomain: null,
+      apiRegion: null,
+    });
+
+    expect(transport.kind).toBe('smtp');
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({ host: 'smtp-pulse.com', port: 465, secure: true }));
   });
 });

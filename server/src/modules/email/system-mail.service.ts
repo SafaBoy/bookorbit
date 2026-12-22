@@ -1,5 +1,6 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { EmailProviderKind } from '@bookorbit/types';
 
 import { EmailEncryptionService } from './email-encryption.service';
 import { EmailProviderRepository } from './email-provider.repository';
@@ -41,22 +42,25 @@ export class SystemMailService {
     }
 
     const password = provider.passwordEnc ? this.encryption.decrypt(provider.passwordEnc) : undefined;
-    const transporter = this.transport.buildTransporter({
+    const transport = this.transport.createTransport({
+      kind: (provider.providerType ?? 'smtp') as EmailProviderKind,
       host: provider.host,
       port: provider.port,
       username: provider.username,
       password: password ?? null,
+      fromName: provider.fromName,
+      fromAddress: provider.fromAddress,
       auth: provider.auth,
       ssl: provider.ssl,
       startTls: provider.startTls,
       tlsRejectUnauthorized: provider.tlsRejectUnauthorized,
+      apiDomain: provider.apiDomain,
+      apiRegion: provider.apiRegion,
     });
 
-    const from = provider.fromAddress ? (provider.fromName ? `${provider.fromName} <${provider.fromAddress}>` : provider.fromAddress) : undefined;
-
     try {
-      await transporter.sendMail({
-        from,
+      await transport.send({
+        from: { name: provider.fromName, address: provider.fromAddress ?? '' },
         to,
         subject: 'Reset your password',
         text: this.buildResetText(name, resetUrl),
