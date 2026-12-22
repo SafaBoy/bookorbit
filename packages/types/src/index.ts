@@ -118,6 +118,7 @@ export * from "./regex-metadata";
 export * from "./delivery";
 export * from "./djvu";
 export * from "./email";
+export * from "./email-providers";
 export * from "./ai";
 export * from "./ai-url";
 export * from "./ai-jobs";

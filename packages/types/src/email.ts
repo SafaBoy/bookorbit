@@ -1,5 +1,6 @@
 import type { BookSelectionPayload } from "./book-selection";
 import type { DeliveryArtifactMetadata, ReadAloudDeliveryPreference } from "./delivery";
+import type { EmailProviderKind } from "./email-providers";
 
 export interface EmailRecipient {
   id: number;
@@ -95,6 +96,9 @@ export interface EmailProvider {
   isDefault: boolean;
   isShared: boolean;
   isSystemProvider: boolean;
+  providerType: EmailProviderKind;
+  apiDomain: string | null;
+  apiRegion: string | null;
   tlsRejectUnauthorized: boolean;
   /** Set by the last connection test; absent from servers before 3.4.0. */
   lastTestedAt?: string | null;
@@ -108,16 +112,19 @@ export interface EmailProvider {
 /** POST /email/providers */
 export interface EmailProviderCreateRequest {
   name: string;
-  host: string;
-  port: number;
+  providerType?: EmailProviderKind;
+  apiDomain?: string;
+  apiRegion?: string;
+  host?: string;
+  port?: number;
   username?: string;
   password?: string;
   fromName?: string;
   fromAddress?: string;
-  auth: boolean;
-  ssl: boolean;
-  startTls: boolean;
-  tlsRejectUnauthorized: boolean;
+  auth?: boolean;
+  ssl?: boolean;
+  startTls?: boolean;
+  tlsRejectUnauthorized?: boolean;
 }
 
 /** PUT /email/providers/:id. An empty password removes the stored one. */
@@ -126,6 +133,8 @@ export type EmailProviderUpdateRequest = Partial<EmailProviderCreateRequest>;
 /** POST /email/providers/:id/test and POST /email/recipients/:id/test. */
 export interface EmailTestResult {
   success: boolean;
+  /** False when no probe exists or the provider could not be reached; the outcome is unknown, not failed. */
+  tested?: boolean;
   error?: string;
 }
 
