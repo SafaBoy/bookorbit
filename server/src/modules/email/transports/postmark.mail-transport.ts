@@ -1,9 +1,8 @@
 import type { MailTransport, OutboundMailMessage, TransportConfig } from './mail-transport';
-import { encodeAttachments, httpTransportError, postJson, providerMessage } from './mail-transport.utils';
+import { encodeAttachments, httpTransportError, postJson, providerMessage, probeFetch } from './mail-transport.utils';
 
 const POSTMARK_URL = 'https://api.postmarkapp.com/email';
 const POSTMARK_SERVER_URL = 'https://api.postmarkapp.com/server';
-const REQUEST_TIMEOUT_MS = 120_000;
 
 export function createPostmarkTransport(config: TransportConfig): MailTransport {
   const token = config.password ?? '';
@@ -40,9 +39,8 @@ export function createPostmarkTransport(config: TransportConfig): MailTransport 
       return { messageId: typeof body?.MessageID === 'string' ? body.MessageID : null, providerResponse: response.text || null };
     },
     async verify() {
-      const response = await fetch(POSTMARK_SERVER_URL, {
+      const response = await probeFetch(POSTMARK_SERVER_URL, {
         headers: { 'x-postmark-server-token': token },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'Postmark rejected the server token');

@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import { httpTransportError, postJson, providerMessage, readAttachmentStream } from './mail-transport.utils';
+import { httpTransportError, postJson, probeFetch, providerMessage, readAttachmentStream } from './mail-transport.utils';
 
 describe('readAttachmentStream', () => {
   it('rejects an attachment over the cap, destroys the stream and never sends', async () => {
@@ -63,6 +63,31 @@ describe('postJson', () => {
       text: '<html>bad gateway</html>',
       headers: {},
     });
+  });
+});
+
+describe('probeFetch', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('maps a probe timeout to indeterminate and a network failure to retryable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    await expect(probeFetch('https://x.dev', {})).rejects.toMatchObject({
+      options: { indeterminate: true, retryable: false },
+    });
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+    await expect(probeFetch('https://x.dev', {})).rejects.toMatchObject({
+      options: { retryable: true },
+    });
+  });
+
+  it('returns the response when the probe reaches the provider', async () => {
+    const response = { ok: true, status: 200 };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+
+    await expect(probeFetch('https://x.dev', { headers: { authorization: 'Bearer k' } })).resolves.toBe(response);
   });
 });
 

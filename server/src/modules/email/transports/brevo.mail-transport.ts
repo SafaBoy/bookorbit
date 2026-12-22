@@ -1,9 +1,8 @@
 import type { MailTransport, OutboundMailMessage, TransportConfig } from './mail-transport';
-import { encodeAttachments, httpTransportError, postJson, providerMessage } from './mail-transport.utils';
+import { encodeAttachments, httpTransportError, postJson, providerMessage, probeFetch } from './mail-transport.utils';
 
 const BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
 const BREVO_ACCOUNT_URL = 'https://api.brevo.com/v3/account';
-const REQUEST_TIMEOUT_MS = 120_000;
 
 export function createBrevoTransport(config: TransportConfig): MailTransport {
   return {
@@ -33,9 +32,8 @@ export function createBrevoTransport(config: TransportConfig): MailTransport {
       return { messageId: typeof body?.messageId === 'string' ? body.messageId : null, providerResponse: response.text || null };
     },
     async verify() {
-      const response = await fetch(BREVO_ACCOUNT_URL, {
+      const response = await probeFetch(BREVO_ACCOUNT_URL, {
         headers: { 'api-key': config.password ?? '' },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'Brevo rejected the API key');

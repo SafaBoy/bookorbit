@@ -26,21 +26,23 @@ export class MailTransportProbeUnavailableError extends MailTransportError {
   }
 }
 
-export async function postJson({ url, headers, body, timeoutMs = DEFAULT_TIMEOUT_MS }: PostJsonInput): Promise<PostJsonResponse> {
-  let response: Response;
+export async function probeFetch(url: string, init: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
   try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
       throw new MailTransportError('Provider took too long', { retryable: false, indeterminate: true });
     }
     throw new MailTransportError(error instanceof Error ? error.message : 'Network error', { retryable: true });
   }
+}
+
+export async function postJson({ url, headers, body, timeoutMs = DEFAULT_TIMEOUT_MS }: PostJsonInput): Promise<PostJsonResponse> {
+  const response = await probeFetch(
+    url,
+    { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) },
+    timeoutMs,
+  );
 
   const text = await response.text();
   const responseHeaders: Record<string, string> = {};

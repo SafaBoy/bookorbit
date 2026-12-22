@@ -1,5 +1,5 @@
 import type { MailTransport, OutboundMailMessage, TransportConfig } from './mail-transport';
-import { encodeAttachments, httpTransportError, postJson, providerMessage } from './mail-transport.utils';
+import { encodeAttachments, httpTransportError, postJson, providerMessage, probeFetch } from './mail-transport.utils';
 
 const RESEND_URL = 'https://api.resend.com/emails';
 
@@ -37,9 +37,8 @@ export function createResendTransport(config: TransportConfig): MailTransport {
       return { messageId: id, providerResponse: response.text || null };
     },
     async verify() {
-      const response = await fetch('https://api.resend.com/domains', {
+      const response = await probeFetch('https://api.resend.com/domains', {
         headers: { authorization: 'Bearer ' + (config.password ?? '') },
-        signal: AbortSignal.timeout(120_000),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'Resend rejected the API key');

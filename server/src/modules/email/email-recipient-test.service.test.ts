@@ -39,16 +39,16 @@ describe('EmailRecipientTestService', () => {
   let recipientService: EmailRecipientService;
   let resolver: EmailProviderResolver;
   let transport: EmailTransportService;
-  let sendMail: ReturnType<typeof vi.fn>;
+  let send: ReturnType<typeof vi.fn>;
   let service: EmailRecipientTestService;
 
   beforeEach(() => {
-    sendMail = vi.fn().mockResolvedValue({});
+    send = vi.fn().mockResolvedValue({});
     recipientService = {
       getOwnedById: vi.fn().mockResolvedValue({ id: 6, email: 'inbox@example.com', deviceType: null }),
     } as unknown as EmailRecipientService;
     resolver = { resolve: vi.fn().mockResolvedValue({ config, providerId: 2 }) } as unknown as EmailProviderResolver;
-    transport = { buildTransporter: vi.fn().mockReturnValue({ sendMail }) } as unknown as EmailTransportService;
+    transport = { createTransport: vi.fn().mockReturnValue({ send }) } as unknown as EmailTransportService;
     service = new EmailRecipientTestService(recipientService, resolver, transport);
   });
 
@@ -57,8 +57,9 @@ describe('EmailRecipientTestService', () => {
 
     expect(recipientService.getOwnedById).toHaveBeenCalledWith(6, user);
     expect(resolver.resolve).toHaveBeenCalledWith(user, null);
-    expect(sendMail).toHaveBeenCalledWith({
-      from: 'BookOrbit <books@example.com>',
+    expect(transport.createTransport).toHaveBeenCalledWith(config);
+    expect(send).toHaveBeenCalledWith({
+      from: { name: 'BookOrbit', address: 'books@example.com' },
       to: 'inbox@example.com',
       subject: 'BookOrbit test',
       text: 'It works.',
@@ -67,7 +68,7 @@ describe('EmailRecipientTestService', () => {
   });
 
   it('answers with the server error instead of throwing', async () => {
-    sendMail.mockRejectedValue(new Error('535 Authentication failed'));
+    send.mockRejectedValue(new Error('535 Authentication failed'));
 
     expect(await service.send(6, 'S', 'T', user)).toEqual({ success: false, error: '535 Authentication failed' });
   });
@@ -76,7 +77,7 @@ describe('EmailRecipientTestService', () => {
     (recipientService.getOwnedById as vi.Mock).mockResolvedValue({ id: 7, email: 'x@kindle.com', deviceType: 'kindle' });
 
     await expect(service.send(7, 'S', 'T', user)).rejects.toThrow(BadRequestException);
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('propagates ownership errors before touching the mail server', async () => {

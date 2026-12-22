@@ -35,12 +35,12 @@ export class EmailRecipientTestService {
     this.logger.log(
       `[${EMAIL_RECIPIENT_TEST_EVENT}] [start] userId=${user.id} recipientId=${recipient.id} providerId=${resolved.providerId} - test send started`,
     );
-    const transporter = this.transport.buildTransporter(resolved.config);
+    const mailTransport = this.transport.createTransport(resolved.config);
     const fromAddress = resolved.config.fromAddress?.trim();
     const fromName = resolved.config.fromName?.trim();
     try {
-      await transporter.sendMail({
-        ...(fromAddress ? { from: fromName ? `${fromName} <${fromAddress}>` : fromAddress } : {}),
+      await mailTransport.send({
+        from: { name: fromName || null, address: fromAddress ?? '' },
         to: recipient.email,
         subject,
         text,

@@ -92,4 +92,20 @@ describe('createSendgridTransport', () => {
       options: { retryable: false },
     });
   });
+
+  it('reports an unreachable probe as retryable instead of a failed credential', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+
+    await expect(createSendgridTransport(config).verify()).rejects.toMatchObject({
+      options: { retryable: true },
+    });
+  });
+
+  it('keeps a rejected probe final on 401', async () => {
+    stubFetch({ status: 401, text: '' });
+
+    await expect(createSendgridTransport(config).verify()).rejects.toMatchObject({
+      options: { retryable: false, statusCode: 401 },
+    });
+  });
 });

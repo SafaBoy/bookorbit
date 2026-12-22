@@ -1,9 +1,8 @@
 import { type MailSendResult, type MailTransport, type OutboundMailMessage, type TransportConfig } from './mail-transport';
-import { encodeAttachments, httpTransportError, postJson, providerMessage } from './mail-transport.utils';
+import { encodeAttachments, httpTransportError, postJson, providerMessage, probeFetch } from './mail-transport.utils';
 
 const MAILJET_URL = 'https://api.mailjet.com/v3.1/send';
 const MAILJET_APIKEYS_URL = 'https://api.mailjet.com/v3/REST/apikey';
-const REQUEST_TIMEOUT_MS = 120_000;
 
 function mailjetMessage(body: unknown): string {
   const record = body as { ErrorMessage?: unknown; Messages?: Array<{ Errors?: Array<{ ErrorMessage?: unknown }> }> } | null;
@@ -49,18 +48,24 @@ export function createMailjetTransport(config: TransportConfig): MailTransport {
         },
       });
 
+      const body = response.body as {
+        Messages?: Array<{ Status?: unknown; To?: Array<{ MessageID?: unknown }> }>;
+      } | null;
+      const firstMessage = body?.Messages?.[0];
+
       if (response.status < 200 || response.status >= 300) {
         throw httpTransportError(response.status, mailjetMessage(response.body));
       }
+      if (firstMessage && typeof firstMessage.Status === 'string' && firstMessage.Status !== 'success') {
+        throw httpTransportError(422, mailjetMessage(response.body));
+      }
 
-      const body = response.body as { Messages?: Array<{ To?: Array<{ MessageID?: unknown }> }> } | null;
-      const messageId = body?.Messages?.[0]?.To?.[0]?.MessageID;
+      const messageId = firstMessage?.To?.[0]?.MessageID;
       return { messageId: typeof messageId === 'string' ? messageId : null, providerResponse: response.text || null };
     },
     async verify() {
-      const response = await fetch(MAILJET_APIKEYS_URL, {
+      const response = await probeFetch(MAILJET_APIKEYS_URL, {
         headers: { authorization },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'Mailjet rejected the API key');

@@ -77,6 +77,18 @@ describe('createMailjetTransport', () => {
     });
   });
 
+  it('is final when a 200 response carries a per-message error', async () => {
+    stubFetch({
+      status: 200,
+      text: JSON.stringify({ Messages: [{ Status: 'error', Errors: [{ ErrorCode: 'mj-0002', ErrorMessage: 'From is missing' }] }] }),
+    });
+
+    await expect(createMailjetTransport(config).send(message)).rejects.toMatchObject({
+      message: 'From is missing',
+      options: { retryable: false },
+    });
+  });
+
   it('is retryable on 429', async () => {
     stubFetch({ status: 429, text: JSON.stringify({ ErrorMessage: 'rate limited' }) });
 

@@ -1,5 +1,5 @@
 import type { MailTransport, OutboundMailMessage, TransportConfig } from './mail-transport';
-import { encodeAttachments, httpTransportError, postJson, providerMessage } from './mail-transport.utils';
+import { encodeAttachments, httpTransportError, postJson, probeFetch, providerMessage } from './mail-transport.utils';
 
 const SENDGRID_URL = 'https://api.sendgrid.com/v3/mail/send';
 
@@ -36,9 +36,8 @@ export function createSendgridTransport(config: TransportConfig): MailTransport 
       return { messageId: response.headers['x-message-id'] ?? null, providerResponse: response.text || null };
     },
     async verify() {
-      const response = await fetch('https://api.sendgrid.com/v3/scopes', {
+      const response = await probeFetch('https://api.sendgrid.com/v3/scopes', {
         headers: { authorization: 'Bearer ' + (config.password ?? '') },
-        signal: AbortSignal.timeout(120_000),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'SendGrid rejected the API key');

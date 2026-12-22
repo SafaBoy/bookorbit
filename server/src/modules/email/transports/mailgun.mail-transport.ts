@@ -1,5 +1,5 @@
 import { MailTransportError, type MailTransport, type OutboundMailMessage, type TransportConfig } from './mail-transport';
-import { httpTransportError, providerMessage, readAttachmentStream } from './mail-transport.utils';
+import { httpTransportError, probeFetch, providerMessage, readAttachmentStream } from './mail-transport.utils';
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -67,9 +67,8 @@ export function createMailgunTransport(config: TransportConfig): MailTransport {
       return { messageId: typeof body?.id === 'string' ? body.id : null, providerResponse: text || null };
     },
     async verify() {
-      const response = await fetch('https://' + hostFor(config) + '/v3/domains', {
+      const response = await probeFetch('https://' + hostFor(config) + '/v3/domains', {
         headers: { authorization: basicAuth(config.password) },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'Mailgun rejected the credentials');

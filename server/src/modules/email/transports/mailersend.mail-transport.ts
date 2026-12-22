@@ -1,9 +1,8 @@
 import { type MailSendResult, type MailTransport, type OutboundMailMessage, type TransportConfig } from './mail-transport';
-import { encodeAttachments, httpTransportError, postJson, providerMessage } from './mail-transport.utils';
+import { encodeAttachments, httpTransportError, postJson, providerMessage, probeFetch } from './mail-transport.utils';
 
 const MAILERSEND_URL = 'https://api.mailersend.com/v1/email';
 const MAILERSEND_DOMAINS_URL = 'https://api.mailersend.com/v1/domains';
-const REQUEST_TIMEOUT_MS = 120_000;
 
 export function createMailersendTransport(config: TransportConfig): MailTransport {
   const token = config.password ?? '';
@@ -39,9 +38,8 @@ export function createMailersendTransport(config: TransportConfig): MailTranspor
       return { messageId: response.headers['x-message-id'] ?? null, providerResponse: response.text || null };
     },
     async verify() {
-      const response = await fetch(MAILERSEND_DOMAINS_URL, {
+      const response = await probeFetch(MAILERSEND_DOMAINS_URL, {
         headers: { authorization: 'Bearer ' + token },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!response.ok) {
         throw httpTransportError(response.status, 'MailerSend rejected the API token');
