@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BookFormatsResponse } from '@bookorbit/types'
 
-const apiJsonMock = vi.hoisted(() => vi.fn())
+const apiJsonMock = vi.hoisted(() => vi.fn<(input: RequestInfo | URL, init: RequestInit | undefined, fallbackKey: string) => Promise<unknown>>())
 
 vi.mock('@/lib/api-json', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api-json')>()),

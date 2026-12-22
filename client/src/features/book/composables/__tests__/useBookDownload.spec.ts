@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DownloadProgress } from '@/lib/download'
 
-const apiJsonMock = vi.hoisted(() => vi.fn())
+const apiJsonMock = vi.hoisted(() => vi.fn<(input: RequestInfo | URL, init: RequestInit | undefined, fallbackKey: string) => Promise<unknown>>())
 
 const toastMock = vi.hoisted(() => ({
   loading: vi.fn<(message: string, data?: { id?: string | number }) => string>().mockReturnValue('toast-id'),
