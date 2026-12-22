@@ -61,7 +61,7 @@ export class EmailProviderRepository {
   }
 
   /** Kept on the row so the settings page can say whether a server works without testing it again. */
-  recordTestResult(id: number, ok: boolean, error: string | null) {
+  recordTestResult(id: number, ok: boolean | null, error: string | null) {
     return this.db
       .update(emailProviders)
       .set({ lastTestedAt: sql`now()`, lastTestOk: ok, lastTestError: error })

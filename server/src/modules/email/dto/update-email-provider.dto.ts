@@ -1,11 +1,26 @@
-import type { EmailProviderUpdateRequest } from '@bookorbit/types';
-import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import type { EmailProviderKind, EmailProviderUpdateRequest } from '@bookorbit/types';
+import { EMAIL_PROVIDER_KINDS } from '@bookorbit/types';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class UpdateEmailProviderDto implements EmailProviderUpdateRequest {
   @IsOptional()
   @IsString()
   @MaxLength(255)
   name?: string;
+
+  @IsOptional()
+  @IsIn(EMAIL_PROVIDER_KINDS)
+  providerType?: EmailProviderKind;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  apiDomain?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  apiRegion?: string;
 
   @IsOptional()
   @IsString()

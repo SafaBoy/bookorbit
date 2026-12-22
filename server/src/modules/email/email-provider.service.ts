@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { Permission } from '@bookorbit/types';
-import type { EmailProvider as EmailProviderJson, EmailTestResult } from '@bookorbit/types';
+import { Permission, catalogEntry, isApiProviderKind } from '@bookorbit/types';
+import type { EmailProvider as EmailProviderJson, EmailProviderKind, EmailTestResult } from '@bookorbit/types';
 
 import type { RequestUser } from '../../common/types/request-user';
 import type { Unserialized } from '../../common/types/unserialized';
@@ -13,6 +13,8 @@ import { CreateEmailProviderDto } from './dto/create-email-provider.dto';
 import { UpdateEmailProviderDto } from './dto/update-email-provider.dto';
 import type { EmailProvider } from '../../db/schema';
 import { isUniqueViolation } from './email-db-error.util';
+import { MailTransportError, TransportConfig } from './transports/mail-transport';
+import { MailTransportProbeUnavailableError } from './transports/mail-transport.utils';
 
 type EmailProviderResponse = Unserialized<EmailProviderJson, 'createdAt' | 'updatedAt' | 'lastTestedAt'>;
 
@@ -36,21 +38,33 @@ export class EmailProviderService {
   }
 
   async create(dto: CreateEmailProviderDto, user: RequestUser): Promise<EmailProviderResponse> {
+    const kind: EmailProviderKind = dto.providerType ?? 'smtp';
+    const api = isApiProviderKind(kind);
+    const preset = catalogEntry(kind).smtp;
+    const host = dto.host ?? (api ? '' : (preset?.host ?? ''));
+    const port = dto.port ?? (api ? 587 : (preset?.port ?? 0));
+    const apiDomain = dto.apiDomain ?? null;
+    const apiRegion = dto.apiRegion ?? null;
+    this.validateKind(kind, { host, port, password: dto.password, fromAddress: dto.fromAddress ?? null, apiDomain, apiRegion });
+
     const passwordEnc = dto.password ? this.encryption.encrypt(dto.password) : null;
     try {
       const [created] = await this.repo.insert({
         userId: user.id,
         name: dto.name,
-        host: dto.host,
-        port: dto.port,
+        providerType: kind,
+        host,
+        port,
         username: dto.username ?? null,
         passwordEnc,
+        apiDomain,
+        apiRegion,
         fromName: dto.fromName ?? null,
         fromAddress: dto.fromAddress ?? null,
-        auth: dto.auth,
-        ssl: dto.ssl,
-        startTls: dto.startTls,
-        tlsRejectUnauthorized: dto.tlsRejectUnauthorized,
+        auth: dto.auth ?? true,
+        ssl: dto.ssl ?? false,
+        startTls: dto.startTls ?? true,
+        tlsRejectUnauthorized: dto.tlsRejectUnauthorized ?? true,
       });
       return this.sanitize(created);
     } catch (error) {
@@ -62,15 +76,34 @@ export class EmailProviderService {
   }
 
   async update(id: number, dto: UpdateEmailProviderDto, user: RequestUser): Promise<EmailProviderResponse> {
-    await this.getOwned(id, user);
+    const provider = await this.getOwned(id, user);
+    const nextKind = (dto.providerType ?? provider.providerType ?? 'smtp') as EmailProviderKind;
+    this.validateKind(nextKind, {
+      host: dto.host ?? provider.host,
+      port: dto.port ?? provider.port,
+      password: dto.password,
+      existingPasswordEnc: provider.passwordEnc,
+      fromAddress: dto.fromAddress ?? provider.fromAddress,
+      apiDomain: dto.apiDomain ?? provider.apiDomain,
+      apiRegion: dto.apiRegion ?? provider.apiRegion,
+    });
 
     const patch: Partial<typeof emailProviders.$inferInsert> = {};
+    if (dto.providerType !== undefined && dto.providerType !== provider.providerType) {
+      patch.passwordEnc = null;
+      patch.username = null;
+      patch.apiDomain = null;
+      patch.apiRegion = null;
+    }
     if (dto.name !== undefined) patch.name = dto.name;
+    if (dto.providerType !== undefined) patch.providerType = dto.providerType;
     if (dto.host !== undefined) patch.host = dto.host;
     if (dto.port !== undefined) patch.port = dto.port;
     if (dto.username !== undefined) patch.username = dto.username;
     if (dto.fromName !== undefined) patch.fromName = dto.fromName;
     if (dto.fromAddress !== undefined) patch.fromAddress = dto.fromAddress;
+    if (dto.apiDomain !== undefined) patch.apiDomain = dto.apiDomain;
+    if (dto.apiRegion !== undefined) patch.apiRegion = dto.apiRegion;
     if (dto.auth !== undefined) patch.auth = dto.auth;
     if (dto.ssl !== undefined) patch.ssl = dto.ssl;
     if (dto.startTls !== undefined) patch.startTls = dto.startTls;
@@ -132,28 +165,75 @@ export class EmailProviderService {
 
   async testConnection(id: number, user: RequestUser): Promise<EmailTestResult> {
     const provider = await this.getOwnedOrShared(id, user);
-    const password = provider.passwordEnc ? this.encryption.decrypt(provider.passwordEnc) : undefined;
+    const password = provider.passwordEnc ? this.encryption.decrypt(provider.passwordEnc) : null;
+    const transport = this.transport.createTransport(this.transportConfigFor(provider, password));
 
-    const transporter = this.transport.buildTransporter({
+    let result: EmailTestResult;
+    try {
+      await transport.verify();
+      result = { success: true, tested: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      result = { success: false, tested: !this.isUnreachable(err), error: message };
+    }
+    await this.repo.recordTestResult(id, result.tested === false ? null : result.success, result.error ? result.error.slice(0, 1000) : null);
+    return result;
+  }
+
+  private isUnreachable(err: unknown): boolean {
+    if (err instanceof MailTransportProbeUnavailableError) return true;
+    return err instanceof MailTransportError && (err.options.retryable || err.options.indeterminate === true);
+  }
+
+  private transportConfigFor(provider: EmailProvider, password: string | null): TransportConfig {
+    return {
+      kind: (provider.providerType ?? 'smtp') as EmailProviderKind,
+      fromName: provider.fromName,
+      fromAddress: provider.fromAddress,
       host: provider.host,
       port: provider.port,
       username: provider.username,
-      password: password ?? null,
+      password,
       auth: provider.auth,
       ssl: provider.ssl,
       startTls: provider.startTls,
       tlsRejectUnauthorized: provider.tlsRejectUnauthorized,
-    });
+      apiDomain: provider.apiDomain,
+      apiRegion: provider.apiRegion,
+    };
+  }
 
-    let result: EmailTestResult;
-    try {
-      await this.transport.verifyTransporter(transporter);
-      result = { success: true };
-    } catch (err) {
-      result = { success: false, error: err instanceof Error ? err.message : String(err) };
+  private validateKind(
+    kind: EmailProviderKind,
+    values: {
+      host: string;
+      port: number;
+      password?: string;
+      existingPasswordEnc?: string | null;
+      fromAddress: string | null;
+      apiDomain: string | null;
+      apiRegion: string | null;
+    },
+  ): void {
+    if (!isApiProviderKind(kind)) {
+      if (!values.host.trim()) throw new BadRequestException('SMTP host is required');
+      if (!values.port) throw new BadRequestException('SMTP port is required');
+      return;
     }
-    await this.repo.recordTestResult(id, result.success, result.error ? result.error.slice(0, 1000) : null);
-    return result;
+
+    const label = catalogEntry(kind).label;
+    if (!values.password && !values.existingPasswordEnc) {
+      throw new BadRequestException(`${label} requires an API key`);
+    }
+    if (!values.fromAddress?.trim()) {
+      throw new BadRequestException(`${label} requires a sender address`);
+    }
+    if (kind === 'mailgun' && !values.apiDomain?.trim()) {
+      throw new BadRequestException('Mailgun requires a sending domain');
+    }
+    if (kind === 'ses' && !values.apiRegion?.trim()) {
+      throw new BadRequestException('SES requires a region');
+    }
   }
 
   async getProviderWithDecryptedPassword(id: number, user: RequestUser): Promise<EmailProvider & { plainPassword: string | null }> {

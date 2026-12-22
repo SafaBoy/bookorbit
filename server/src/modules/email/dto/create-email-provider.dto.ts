@@ -1,19 +1,26 @@
-import type { EmailProviderCreateRequest } from '@bookorbit/types';
-import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import type { EmailProviderCreateRequest, EmailProviderKind } from '@bookorbit/types';
+import { EMAIL_PROVIDER_KINDS } from '@bookorbit/types';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateEmailProviderDto implements EmailProviderCreateRequest {
   @IsString()
   @MaxLength(255)
   name: string;
 
+  @IsOptional()
+  @IsIn(EMAIL_PROVIDER_KINDS)
+  providerType?: EmailProviderKind;
+
+  @IsOptional()
   @IsString()
   @MaxLength(253)
-  host: string;
+  host?: string;
 
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(65535)
-  port: number;
+  port?: number;
 
   @IsOptional()
   @IsString()
@@ -35,15 +42,29 @@ export class CreateEmailProviderDto implements EmailProviderCreateRequest {
   @MaxLength(255)
   fromAddress?: string;
 
-  @IsBoolean()
-  auth: boolean;
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  apiDomain?: string;
 
-  @IsBoolean()
-  ssl: boolean;
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  apiRegion?: string;
 
+  @IsOptional()
   @IsBoolean()
-  startTls: boolean;
+  auth?: boolean;
 
+  @IsOptional()
   @IsBoolean()
-  tlsRejectUnauthorized: boolean;
+  ssl?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  startTls?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  tlsRejectUnauthorized?: boolean;
 }

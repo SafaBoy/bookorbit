@@ -72,8 +72,14 @@ describe('Email DTO validation', () => {
           startTls: false,
         })
       ).length,
-      'tlsRejectUnauthorized is required on create',
-    ).toBeGreaterThan(0);
+      'tlsRejectUnauthorized is optional on create and defaults in the service',
+    ).toBe(0);
+
+    expect((await errorsFor(CreateEmailProviderDto, { name: 'API', providerType: 'resend' })).length).toBe(0);
+    expect((await errorsFor(CreateEmailProviderDto, { name: 'API', providerType: 'nope' })).length).toBeGreaterThan(0);
+    expect((await errorsFor(CreateEmailProviderDto, { name: 'API', apiRegion: 'r'.repeat(65) })).length).toBeGreaterThan(0);
+    expect((await errorsFor(UpdateEmailProviderDto, { providerType: 'brevo', apiDomain: 'mg.example.com' })).length).toBe(0);
+    expect((await errorsFor(UpdateEmailProviderDto, { providerType: 'nope' })).length).toBeGreaterThan(0);
 
     expect((await errorsFor(UpdateEmailProviderDto, { port: 0 })).length).toBeGreaterThan(0);
     expect((await errorsFor(UpdateEmailProviderDto, { port: 2525, auth: false })).length).toBe(0);

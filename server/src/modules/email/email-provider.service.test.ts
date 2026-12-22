@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EmailProviderService } from './email-provider.service';
 import { EmailProviderRepository } from './email-provider.repository';
+import { MailTransportError } from './transports/mail-transport';
+import { MailTransportProbeUnavailableError } from './transports/mail-transport.utils';
 import { EmailEncryptionService } from './email-encryption.service';
 import { EmailTransportService } from './email-transport.service';
 import { EmailPreferencesRepository } from './email-preferences.repository';
@@ -13,6 +15,7 @@ describe('EmailProviderService', () => {
   let encryption: EmailEncryptionService;
   let transport: EmailTransportService;
   let preferences: EmailPreferencesRepository;
+  let mailTransport: { kind: 'smtp'; send: vi.Mock; verify: vi.Mock };
 
   const mockUser: RequestUser = {
     id: 1,
@@ -47,10 +50,14 @@ describe('EmailProviderService', () => {
     id: 10,
     userId: 1,
     name: 'Test SMTP',
+    providerType: 'smtp',
     host: 'smtp.test.com',
     port: 587,
     username: 'testuser',
     passwordEnc: 'encrypted',
+    apiDomain: null,
+    apiRegion: null,
+    fromAddress: 'books@test.com',
     isShared: false,
     isSystemProvider: false,
     auth: true,
@@ -78,9 +85,12 @@ describe('EmailProviderService', () => {
       decrypt: vi.fn().mockReturnValue('decrypted'),
     } as unknown as EmailEncryptionService;
 
+    mailTransport = { kind: 'smtp', send: vi.fn(), verify: vi.fn().mockResolvedValue(undefined) };
+
     transport = {
       buildTransporter: vi.fn(),
       verifyTransporter: vi.fn(),
+      createTransport: vi.fn().mockReturnValue(mailTransport),
     } as unknown as EmailTransportService;
 
     preferences = { setDefaults: vi.fn().mockResolvedValue({}) } as unknown as EmailPreferencesRepository;
@@ -272,34 +282,85 @@ describe('EmailProviderService', () => {
   });
 
   describe('testConnection', () => {
-    it('should return success: true on successful verification', async () => {
-      (transport.verifyTransporter as vi.Mock).mockResolvedValue(undefined);
+    it('returns tested: true on a successful probe', async () => {
       const result = await service.testConnection(10, mockUser);
-      expect(result.success).toBe(true);
+      expect(result).toEqual({ success: true, tested: true });
     });
 
-    it('should return success: false and error on failure', async () => {
-      (transport.verifyTransporter as vi.Mock).mockRejectedValue(new Error('Connection failed'));
+    it('returns tested: true and the error when the provider rejects the credentials', async () => {
+      mailTransport.verify.mockRejectedValue(new MailTransportError('invalid api key', { retryable: false, statusCode: 401 }));
       const result = await service.testConnection(10, mockUser);
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('Connection failed');
+      expect(result).toMatchObject({ success: false, tested: true, error: 'invalid api key' });
+      expect(repo.recordTestResult).toHaveBeenLastCalledWith(10, false, 'invalid api key');
+    });
+
+    it('returns tested: false when the provider cannot be reached', async () => {
+      mailTransport.verify.mockRejectedValue(new MailTransportError('fetch failed', { retryable: true }));
+      const result = await service.testConnection(10, mockUser);
+      expect(result).toMatchObject({ success: false, tested: false, error: 'fetch failed' });
+      expect(repo.recordTestResult).toHaveBeenLastCalledWith(10, null, 'fetch failed');
+    });
+
+    it('returns tested: false when the provider has no probe', async () => {
+      mailTransport.verify.mockRejectedValue(new MailTransportProbeUnavailableError('no probe'));
+      const result = await service.testConnection(10, mockUser);
+      expect(result).toMatchObject({ success: false, tested: false, error: 'no probe' });
+      expect(repo.recordTestResult).toHaveBeenLastCalledWith(10, null, 'no probe');
     });
 
     it('keeps the outcome on the provider so the page can show it later', async () => {
-      (transport.verifyTransporter as vi.Mock).mockResolvedValueOnce(undefined);
       await service.testConnection(10, mockUser);
       expect(repo.recordTestResult).toHaveBeenLastCalledWith(10, true, null);
 
-      (transport.verifyTransporter as vi.Mock).mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:1025'));
+      mailTransport.verify.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:1025'));
       await service.testConnection(10, mockUser);
       expect(repo.recordTestResult).toHaveBeenLastCalledWith(10, false, 'connect ECONNREFUSED 127.0.0.1:1025');
     });
 
-    it('should pass tlsRejectUnauthorized to the transporter builder', async () => {
-      (repo.findById as vi.Mock).mockResolvedValue([{ ...mockProvider, tlsRejectUnauthorized: false }]);
-      (transport.verifyTransporter as vi.Mock).mockResolvedValue(undefined);
+    it('builds the transport from the stored provider row', async () => {
+      (repo.findById as vi.Mock).mockResolvedValue([{ ...mockProvider, providerType: 'resend', tlsRejectUnauthorized: false }]);
       await service.testConnection(10, mockUser);
-      expect(transport.buildTransporter).toHaveBeenCalledWith(expect.objectContaining({ tlsRejectUnauthorized: false }));
+      expect(transport.createTransport).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'resend', tlsRejectUnauthorized: false, password: 'decrypted' }),
+      );
+      expect(transport.buildTransporter).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('provider kinds', () => {
+    it('still requires a host for smtp', async () => {
+      await expect(service.create({ name: 'x', host: '', port: 587 }, mockUser)).rejects.toThrow(BadRequestException);
+    });
+
+    it('fills the api row defaults from the catalog', async () => {
+      await service.create({ name: 'R', providerType: 'resend', password: 're_test', fromAddress: 'books@x.dev' }, mockUser);
+      expect(repo.insert).toHaveBeenCalledWith(expect.objectContaining({ providerType: 'resend', host: '', port: 587, auth: true, startTls: true }));
+    });
+
+    it('requires a secret for an api kind', async () => {
+      await expect(service.create({ name: 'R', providerType: 'resend', fromAddress: 'books@x.dev' }, mockUser)).rejects.toThrow(BadRequestException);
+    });
+
+    it('requires a sender address for an api kind', async () => {
+      await expect(service.create({ name: 'R', providerType: 'resend', password: 're_test' }, mockUser)).rejects.toThrow(BadRequestException);
+    });
+
+    it('requires a sending domain for mailgun and a region for ses', async () => {
+      await expect(service.create({ name: 'M', providerType: 'mailgun', password: 'k', fromAddress: 'b@x.dev' }, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(service.create({ name: 'S', providerType: 'ses', password: 'k', fromAddress: 'b@x.dev' }, mockUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('clears the old secret and connection fields when the service changes', async () => {
+      await service.update(10, { providerType: 'brevo' }, mockUser);
+      expect(repo.update).toHaveBeenCalledWith(
+        10,
+        1,
+        expect.objectContaining({ providerType: 'brevo', passwordEnc: null, username: null, apiDomain: null, apiRegion: null }),
+      );
     });
   });
 
