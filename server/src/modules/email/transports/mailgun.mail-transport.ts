@@ -37,7 +37,11 @@ export function createMailgunTransport(config: TransportConfig): MailTransport {
       if (message.html) form.append('html', message.html);
       for (const attachment of message.attachments ?? []) {
         const buffer = await readAttachmentStream(await attachment.open(), MAX_ATTACHMENT_BYTES);
-        form.append('attachment', new Blob([buffer], { type: attachment.contentType ?? 'application/octet-stream' }), attachment.filename);
+        form.append(
+          'attachment',
+          new Blob([new Uint8Array(buffer)], { type: attachment.contentType ?? 'application/octet-stream' }),
+          attachment.filename,
+        );
       }
 
       let response: Response;

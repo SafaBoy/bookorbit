@@ -7,10 +7,10 @@ describe('email provider catalog', () => {
   })
   it('links every real service to signup, help and pricing', () => {
     for (const entry of EMAIL_PROVIDER_CATALOG.filter((e) => e.kind !== 'smtp')) {
-      expect(entry.signupUrl, entry.kind).toMatch(/^https:\/\//)
-      expect(entry.helpUrl, entry.kind).toMatch(/^https:\/\//)
-      expect(entry.pricingUrl, entry.kind).toMatch(/^https:\/\//)
-      expect(entry.freeTier.length, entry.kind).toBeGreaterThan(0)
+      expect(entry.signupUrl).toMatch(/^https:\/\//)
+      expect(entry.helpUrl).toMatch(/^https:\/\//)
+      expect(entry.pricingUrl).toMatch(/^https:\/\//)
+      expect(entry.freeTier.length).toBeGreaterThan(0)
     }
   })
   it('treats kinds with a native adapter as API kinds', () => {

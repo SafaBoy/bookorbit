@@ -268,6 +268,6 @@ export class EmailProviderService {
   private sanitize(provider: EmailProvider): EmailProviderResponse {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { passwordEnc, ...rest } = provider;
-    return { ...rest, hasPassword: !!provider.passwordEnc };
+    return { ...rest, providerType: rest.providerType as EmailProviderKind, hasPassword: !!provider.passwordEnc };
   }
 }

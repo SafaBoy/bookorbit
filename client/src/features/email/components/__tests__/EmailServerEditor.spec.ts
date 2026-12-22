@@ -4,8 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import EmailServerEditor from '../EmailServerEditor.vue'
 import { useEmailProviders, type EmailProvider } from '../../composables/useEmailProviders'
 
-const apiMock = vi.hoisted(() => vi.fn())
-const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }))
+const apiMock = vi.hoisted(() => vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>>())
+const toastMock = vi.hoisted(() => ({
+  success: vi.fn<(message: string) => void>(),
+  error: vi.fn<(message: string) => void>(),
+  info: vi.fn<(message: string) => void>(),
+}))
 
 vi.mock('@/lib/api', () => ({ api: apiMock }))
 vi.mock('vue-sonner', () => ({ toast: toastMock }))
@@ -68,7 +72,7 @@ describe('EmailServerEditor', () => {
   })
 
   it('asks before switching the service of a saved provider', async () => {
-    const confirm = vi.fn(() => false)
+    const confirm = vi.fn<() => boolean>(() => false)
     vi.stubGlobal('confirm', confirm)
     mount(EmailServerEditor, { props: { open: true, provider: provider(), isDefault: false, isSuperuser: false } })
     await flushPromises()
