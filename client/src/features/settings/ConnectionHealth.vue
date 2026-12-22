@@ -24,7 +24,7 @@ const TONES: Record<Health, string> = {
 /** Disabled outranks a stale green: a connection nobody will call is not "connected". */
 const health = computed<Health>(() => {
   if (!props.enabled) return 'disabled'
-  if (props.lastTestedAt === null) return 'untested'
+  if (props.lastTestedAt === null || props.lastTestOk === null) return 'untested'
   return props.lastTestOk ? 'ok' : 'failed'
 })
 
@@ -34,7 +34,9 @@ const label = computed(() => t(`settings.system.requests.health.${health.value}`
  * "failed 6 minutes ago" beats a timestamp buried in a sentence: recency is the whole point of
  * the fact, and the exact moment is one hover away.
  */
-const relative = computed(() => (props.lastTestedAt === null ? null : formatRelativeFromNow(new Date(props.lastTestedAt))))
+const relative = computed(() =>
+  props.lastTestedAt === null || props.lastTestOk === null ? null : formatRelativeFromNow(new Date(props.lastTestedAt)),
+)
 const exact = computed(() => (props.lastTestedAt === null ? undefined : formatDateTime(new Date(props.lastTestedAt))))
 const testedLabel = computed(() =>
   health.value === 'failed'

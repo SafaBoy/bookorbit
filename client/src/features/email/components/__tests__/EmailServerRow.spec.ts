@@ -21,6 +21,9 @@ function provider(overrides: Partial<EmailProvider> = {}): EmailProvider {
     isDefault: false,
     isShared: false,
     isSystemProvider: false,
+    providerType: 'smtp',
+    apiDomain: null,
+    apiRegion: null,
     hasPassword: false,
     createdAt: '2026-10-01T00:00:00.000Z',
     lastTestedAt: null,
@@ -63,6 +66,14 @@ describe('EmailServerRow', () => {
 
     expect(wrapper.text()).toContain('Shared with everyone')
     expect(wrapper.text()).toContain('Password resets')
+  })
+
+  it('badges the mail service, but not plain SMTP', () => {
+    const api = mount(EmailServerRow, { props: { provider: provider({ providerType: 'resend' }), isDefault: false, editable: true } })
+    const smtp = mount(EmailServerRow, { props: { provider: provider(), isDefault: false, editable: true } })
+
+    expect(api.text()).toContain('Resend')
+    expect(smtp.text()).not.toContain('SMTP')
   })
 
   it('tests and stars without opening the editor', async () => {

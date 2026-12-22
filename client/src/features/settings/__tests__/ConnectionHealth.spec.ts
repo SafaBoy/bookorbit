@@ -32,6 +32,12 @@ describe('ConnectionHealth', () => {
     expect(wrapper.text()).not.toContain('ago')
   })
 
+  it('reads an unknown outcome as untested, not failed', () => {
+    const wrapper = render({ lastTestedAt: '2026-08-19T11:54:00Z', lastTestOk: null, enabled: true })
+    expect(wrapper.text()).toContain('Never tested')
+    expect(wrapper.text()).not.toContain('Not reachable')
+  })
+
   it('lets disabled outrank a stale pass, because nothing will call it', () => {
     const wrapper = render({ lastTestedAt: '2026-08-19T11:54:00Z', lastTestOk: true, enabled: false })
     expect(wrapper.text()).toContain('Disabled')

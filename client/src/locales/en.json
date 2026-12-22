@@ -14038,6 +14038,18 @@
     "update": "Update",
     "create": "Create",
     "deleteConfirm": "Delete \"{name}\". This action cannot be undone.",
+    "provider": {
+      "service": "Service",
+      "switchKindConfirm": "Switching the service clears the saved key or password. Continue?",
+      "freeTier": "Free tier",
+      "createAccount": "Create account",
+      "helpDocs": "Help / docs",
+      "pricing": "Pricing",
+      "apiKey": "API key",
+      "domain": "Sending domain",
+      "region": "Region",
+      "untested": "Saved, but not tested: this service has no test probe."
+    },
     "badge": {
       "default": "Default",
       "shared": "Shared",

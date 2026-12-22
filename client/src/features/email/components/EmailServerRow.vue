@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Loader2, Pencil, PlugZap, Server, X } from '@lucide/vue'
 
 import { Button } from '@/components/ui/button'
+import { EMAIL_PROVIDER_CATALOG } from '@bookorbit/types'
 import { formatRelativeFromNow } from '@/i18n/formatters'
 import EmailStarButton from './EmailStarButton.vue'
 import EmailTile from './EmailTile.vue'
@@ -27,6 +28,11 @@ const emit = defineEmits<{ edit: [provider: EmailProvider]; makeDefault: [provid
 const { t } = useI18n()
 
 const failing = computed(() => props.provider.lastTestOk === false)
+const serviceLabel = computed(() => {
+  const kind = props.provider.providerType
+  if (!kind || kind === 'smtp') return null
+  return EMAIL_PROVIDER_CATALOG.find((entry) => entry.kind === kind)?.label ?? null
+})
 const security = computed(() => {
   if (props.provider.ssl) return t('email.editor.server.securitySsl')
   return props.provider.startTls ? t('email.editor.server.securityStarttls') : t('email.page.noEncryption')
@@ -68,6 +74,12 @@ function handleTest() {
     <div class="pointer-events-none min-w-0 flex-1 basis-[calc(100%-3.125rem)] sm:basis-auto">
       <p class="flex min-w-0 items-center gap-2 text-sm leading-[1.45] font-medium text-foreground">
         <span class="truncate">{{ provider.name }}</span>
+        <span
+          v-if="serviceLabel"
+          class="inline-flex shrink-0 items-center rounded-full border border-border bg-muted px-2 py-px text-[11.5px] leading-[18px] font-semibold whitespace-nowrap text-muted-foreground"
+        >
+          {{ serviceLabel }}
+        </span>
         <span
           v-if="failing"
           class="inline-flex shrink-0 items-center gap-[5px] rounded-full border border-destructive/32 bg-destructive/12 px-2 py-px text-[11.5px] leading-[18px] font-semibold whitespace-nowrap text-destructive"

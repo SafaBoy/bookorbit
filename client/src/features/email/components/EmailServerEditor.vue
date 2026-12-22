@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { AlertTriangle, Loader2, Lock, PlugZap } from '@lucide/vue'
+import { EMAIL_PROVIDER_CATALOG, catalogEntry, isApiProviderKind, type EmailProviderKind } from '@bookorbit/types'
 
 import { Button } from '@/components/ui/button'
 import ConnectionHealth from '@/features/settings/ConnectionHealth.vue'
@@ -42,6 +43,7 @@ const PRESETS: Record<Exclude<Preset, 'other'>, { host: string; port: number; se
 }
 
 interface Draft {
+  kind: string
   name: string
   host: string
   port: number
@@ -49,6 +51,8 @@ interface Draft {
   auth: boolean
   username: string
   password: string
+  apiDomain: string
+  apiRegion: string
   fromName: string
   fromAddress: string
   shared: boolean
@@ -66,6 +70,7 @@ const error = ref<string | null>(null)
 function blank(): Draft {
   const gmail = PRESETS.gmail
   return {
+    kind: 'smtp',
     name: gmail.name,
     host: gmail.host,
     port: gmail.port,
@@ -73,6 +78,8 @@ function blank(): Draft {
     auth: true,
     username: '',
     password: '',
+    apiDomain: '',
+    apiRegion: '',
     fromName: '',
     fromAddress: '',
     shared: false,
@@ -89,6 +96,7 @@ function securityOf(p: EmailProvider): Security {
 
 function fromProvider(p: EmailProvider): Draft {
   return {
+    kind: p.providerType,
     name: p.name,
     host: p.host,
     port: p.port,
@@ -96,6 +104,8 @@ function fromProvider(p: EmailProvider): Draft {
     auth: p.auth,
     username: p.username ?? '',
     password: '',
+    apiDomain: p.apiDomain ?? '',
+    apiRegion: p.apiRegion ?? '',
     fromName: p.fromName ?? '',
     fromAddress: p.fromAddress ?? '',
     shared: p.isShared,
@@ -123,6 +133,10 @@ const preset = computed<Preset>(() => {
   return match ?? 'other'
 })
 const needsAppPassword = computed(() => preset.value === 'gmail' || preset.value === 'icloud')
+const kindEntry = computed(() => catalogEntry(draft.kind as EmailProviderKind))
+const isApiKind = computed(() => isApiProviderKind(draft.kind as EmailProviderKind))
+const smtpCatalog = computed(() => EMAIL_PROVIDER_CATALOG.filter((entry) => entry.mode === 'smtp'))
+const apiCatalog = computed(() => EMAIL_PROVIDER_CATALOG.filter((entry) => entry.mode !== 'smtp'))
 
 const presetOptions = computed<SegmentOption[]>(() => [
   { value: 'gmail', label: t('email.editor.server.presetGmail') },
@@ -162,6 +176,28 @@ function setSecurity(next: string | null) {
   if (value === 'ssl' && draft.port === 587) draft.port = 465
   if (value === 'starttls' && draft.port === 465) draft.port = 587
 }
+function applyKindDefaults(kind: EmailProviderKind) {
+  const entry = catalogEntry(kind)
+  if (!entry.smtp) {
+    draft.host = ''
+    return
+  }
+  draft.host = entry.smtp.host.replace('{region}', draft.apiRegion.trim() || 'us-east-1')
+  draft.port = entry.smtp.port
+  draft.security = entry.smtp.security
+  draft.auth = true
+}
+function handleKindSelect(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const next = draft.kind as EmailProviderKind
+  const previous = props.provider?.providerType ?? 'smtp'
+  if (props.provider && next !== previous && !window.confirm(t('email.provider.switchKindConfirm'))) {
+    draft.kind = previous
+    select.value = previous
+    return
+  }
+  applyKindDefaults(next)
+}
 function togglePasswordVisible() {
   passwordVisible.value = !passwordVisible.value
 }
@@ -183,6 +219,9 @@ function close() {
 
 function toForm(): EmailProviderForm {
   return {
+    providerType: draft.kind,
+    apiDomain: draft.apiDomain.trim(),
+    apiRegion: draft.apiRegion.trim(),
     name: draft.name.trim(),
     host: draft.host.trim(),
     port: Number(draft.port),
@@ -198,21 +237,23 @@ function toForm(): EmailProviderForm {
 }
 
 async function handleSave() {
-  if (!draft.name.trim() || !draft.host.trim()) {
+  if (!draft.name.trim() || (!isApiKind.value && !draft.host.trim())) {
     error.value = t('email.editor.server.required')
     return
   }
   saving.value = true
   error.value = null
   try {
-    const form = toForm()
+    const payload: Partial<EmailProviderForm> = { ...toForm() }
+    if (!payload.apiDomain) delete payload.apiDomain
+    if (!payload.apiRegion) delete payload.apiRegion
     let saved: EmailProvider
     if (props.provider) {
-      const patch: Partial<EmailProviderForm> = { ...form }
+      const patch: Partial<EmailProviderForm> = { ...payload }
       if (!patch.password) delete patch.password
       saved = await updateProvider(props.provider.id, patch)
     } else {
-      saved = await createProvider(form)
+      saved = await createProvider(payload as EmailProviderForm)
     }
     if (saved.isShared !== draft.shared) await toggleSharedProvider(saved.id)
     if (props.isSuperuser && saved.isSystemProvider !== draft.system) {
@@ -258,7 +299,8 @@ async function handleTest() {
   testing.value = true
   try {
     const result = await testProvider(props.provider.id)
-    if (result.success) toast.success(t('email.editor.server.testOk'))
+    if (result.tested === false) toast.info(t('email.provider.untested'))
+    else if (result.success) toast.success(t('email.editor.server.testOk'))
     else toast.error(t('email.editor.server.testFailed', { error: result.error ?? '' }))
   } catch (e) {
     toast.error(e instanceof Error ? e.message : t('email.providers.testFailed'))
@@ -307,7 +349,34 @@ async function handleTest() {
     </template>
 
     <SettingsSection :title="t('email.editor.server.sectionProvider')">
-      <div class="flex flex-col gap-2">
+      <SettingsField :label="t('email.provider.service')" input-id="email-server-kind">
+        <select id="email-server-kind" v-model="draft.kind" class="settings-control" @change="handleKindSelect">
+          <optgroup label="SMTP">
+            <option v-for="entry in smtpCatalog" :key="entry.kind" :value="entry.kind">{{ entry.label }}</option>
+          </optgroup>
+          <optgroup label="API">
+            <option v-for="entry in apiCatalog" :key="entry.kind" :value="entry.kind">{{ entry.label }}</option>
+          </optgroup>
+        </select>
+      </SettingsField>
+      <div v-if="kindEntry.signupUrl" class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-2">
+        <p class="text-xs text-muted-foreground">
+          <span class="font-medium text-foreground">{{ t('email.provider.freeTier') }}:</span>
+          {{ kindEntry.freeTier }}
+        </p>
+        <p class="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          <a :href="kindEntry.signupUrl" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-2 hover:underline">{{
+            t('email.provider.createAccount')
+          }}</a>
+          <a :href="kindEntry.helpUrl" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-2 hover:underline">{{
+            t('email.provider.helpDocs')
+          }}</a>
+          <a :href="kindEntry.pricingUrl" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-2 hover:underline">{{
+            t('email.provider.pricing')
+          }}</a>
+        </p>
+      </div>
+      <div v-if="!isApiKind" class="flex flex-col gap-2">
         <EmailSegmented
           variant="chips"
           :model-value="preset"
@@ -322,7 +391,7 @@ async function handleTest() {
       </SettingsField>
     </SettingsSection>
 
-    <SettingsSection :title="t('email.editor.server.sectionServer')">
+    <SettingsSection v-if="!isApiKind" :title="t('email.editor.server.sectionServer')">
       <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
         <SettingsField :label="t('email.editor.server.host')" input-id="email-server-host" required>
           <input
@@ -361,12 +430,13 @@ async function handleTest() {
 
     <SettingsSection :title="t('email.editor.server.sectionSignIn')">
       <SettingsToggleField
+        v-if="!isApiKind"
         :model-value="draft.auth"
         :label="t('email.editor.server.needsPassword')"
         input-id="email-server-auth"
         @update:model-value="setAuth"
       />
-      <div v-if="draft.auth" class="grid gap-4 sm:grid-cols-2">
+      <div v-if="draft.auth || isApiKind" class="grid gap-4 sm:grid-cols-2">
         <SettingsField :label="t('email.editor.server.username')" input-id="email-server-username">
           <input
             id="email-server-username"
@@ -378,9 +448,11 @@ async function handleTest() {
           />
         </SettingsField>
         <SettingsField
-          :label="needsAppPassword ? t('email.editor.server.appPassword') : t('email.editor.server.password')"
+          :label="
+            isApiKind ? t('email.provider.apiKey') : needsAppPassword ? t('email.editor.server.appPassword') : t('email.editor.server.password')
+          "
           input-id="email-server-password"
-          :brief="needsAppPassword ? t('email.editor.server.appPasswordHint') : undefined"
+          :brief="!isApiKind && needsAppPassword ? t('email.editor.server.appPasswordHint') : undefined"
         >
           <template #default="{ describedBy }">
             <div class="flex gap-2">
@@ -401,6 +473,28 @@ async function handleTest() {
           </template>
         </SettingsField>
       </div>
+      <SettingsField v-if="isApiKind && kindEntry.apiFields?.includes('domain')" :label="t('email.provider.domain')" input-id="email-server-domain">
+        <input
+          id="email-server-domain"
+          v-model="draft.apiDomain"
+          type="text"
+          dir="ltr"
+          class="settings-control font-mono text-[13px]"
+          autocomplete="off"
+          placeholder="mg.example.com"
+        />
+      </SettingsField>
+      <SettingsField v-if="isApiKind && kindEntry.apiFields?.includes('region')" :label="t('email.provider.region')" input-id="email-server-region">
+        <input
+          id="email-server-region"
+          v-model="draft.apiRegion"
+          type="text"
+          dir="ltr"
+          class="settings-control font-mono text-[13px]"
+          autocomplete="off"
+          placeholder="us-east-1"
+        />
+      </SettingsField>
     </SettingsSection>
 
     <SettingsSection :title="t('email.editor.server.sectionSender')">
