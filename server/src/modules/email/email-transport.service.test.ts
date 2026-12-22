@@ -122,4 +122,47 @@ describe('EmailTransportService', () => {
       }),
     );
   });
+
+  it('creates an SMTP transport through the factory with the same options', () => {
+    (nodemailer.createTransport as vi.Mock).mockReturnValue({});
+
+    const transport = service.createTransport({
+      kind: 'smtp',
+      fromName: null,
+      fromAddress: null,
+      host: 'smtp.test.com',
+      port: 587,
+      username: 'user',
+      password: 'pass',
+      auth: true,
+      ssl: false,
+      startTls: true,
+      tlsRejectUnauthorized: true,
+      apiDomain: null,
+      apiRegion: null,
+    });
+
+    expect(transport.kind).toBe('smtp');
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({ host: 'smtp.test.com', port: 587, requireTLS: true }));
+  });
+
+  it('rejects a kind that has no adapter yet', () => {
+    expect(() =>
+      service.createTransport({
+        kind: 'resend',
+        fromName: null,
+        fromAddress: null,
+        host: '',
+        port: 587,
+        username: null,
+        password: 're_test',
+        auth: true,
+        ssl: false,
+        startTls: true,
+        tlsRejectUnauthorized: true,
+        apiDomain: null,
+        apiRegion: null,
+      }),
+    ).toThrow('No transport for resend');
+  });
 });

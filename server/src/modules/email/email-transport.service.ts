@@ -3,6 +3,9 @@ import * as nodemailer from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import type { Transporter } from 'nodemailer';
 
+import { MailTransportError, type MailTransport, type TransportConfig } from './transports/mail-transport';
+import { createSmtpTransport } from './transports/smtp.mail-transport';
+
 export interface SmtpConfig {
   host: string;
   port: number;
@@ -38,5 +41,12 @@ export class EmailTransportService {
 
   async verifyTransporter(transporter: Transporter): Promise<void> {
     await transporter.verify();
+  }
+
+  createTransport(config: TransportConfig): MailTransport {
+    if (config.kind === 'smtp') {
+      return createSmtpTransport(this.buildTransporter(config));
+    }
+    throw new MailTransportError('No transport for ' + config.kind, { retryable: false });
   }
 }
