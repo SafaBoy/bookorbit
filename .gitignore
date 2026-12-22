@@ -9,9 +9,12 @@ server/.venv/
 *.local
 data
 
-# OS
+## OS
 .DS_Store
 Thumbs.db
+
+# Library backups made by clean-desk.sh
+backups/
 
 # Logs
 *.log

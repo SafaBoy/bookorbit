@@ -8,8 +8,14 @@
 #
 # The generated administrator password is printed exactly once and is never stored.
 #
-# Usage: ./start-docker.sh [--converter]
-#   --converter  also start the on-demand format conversion worker
+# A library backup made by clean-desk.sh (backups/books-*.tar.gz) can be
+# restored into the books directory before the stack starts.
+#
+# Usage: ./start-docker.sh [--converter] [--import-library [ARCHIVE]]
+#   --converter              also start the on-demand format conversion worker
+#   --import-library [ARCHIVE]
+#                            restore a library backup into books/ before start;
+#                            ARCHIVE defaults to the newest file in backups/
 #
 set -euo pipefail
 
@@ -35,14 +41,29 @@ docker info >/dev/null 2>&1 || die "cannot reach the Docker daemon - is Docker r
 [[ -f "$ENV_EXAMPLE" ]] || die "missing $ENV_EXAMPLE"
 
 converter_flag=false
-for arg in "$@"; do
-  case "$arg" in
-    --converter) converter_flag=true ;;
+library_import=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --converter)
+      converter_flag=true
+      shift
+      ;;
+    --import-library)
+      library_import="latest"
+      if [[ $# -gt 1 && "$2" != -* ]]; then
+        library_import="$2"
+        shift 2
+      else
+        shift
+      fi
+      ;;
     -h | --help)
-      sed -n '2,14p' "$0"
+      sed -n '2,/^set -euo/{/^set -euo/!p}' "$0"
       exit 0
       ;;
-    *) die "unknown argument: $arg (usage: ./start-docker.sh [--converter])" ;;
+    *)
+      die "unknown argument: $1 (usage: ./start-docker.sh [--converter] [--import-library [ARCHIVE]])"
+      ;;
   esac
 done
 
@@ -99,6 +120,45 @@ list_host_ips() {
     hostname -I 2>/dev/null | tr ' ' '\n' |
       grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.'
   fi
+}
+
+books_host_path() {
+  local path
+  path="$(env_value BOOKS_HOST_PATH)"
+  path="${path:-./books}"
+  [[ "$path" == /* ]] || path="$ROOT_DIR/${path#./}"
+  printf '%s' "$path"
+}
+
+resolve_library_archive() {
+  local requested="$1" archive=""
+  if [[ "$requested" == latest ]]; then
+    archive="$(find "$ROOT_DIR/backups" -maxdepth 1 -name 'books-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null |
+      sort -rn | head -n 1 | cut -d' ' -f2- || true)"
+    [[ -n "$archive" ]] || die "no library backup found in $ROOT_DIR/backups (run clean-desk.sh with a backup first)"
+    log "[library] using the newest backup: $(basename "$archive")" >&2
+  else
+    archive="$requested"
+    [[ "$archive" == /* ]] || archive="$ROOT_DIR/$archive"
+    [[ -f "$archive" ]] || die "library backup not found: $requested"
+  fi
+  printf '%s' "$archive"
+}
+
+restore_library() {
+  local archive="$1" target="$2"
+  tar -tzf "$archive" >/dev/null 2>&1 || die "not a readable gzip tar archive: $archive"
+  mkdir -p "$target"
+  if [[ -n "$(ls -A "$target" 2>/dev/null)" ]]; then
+    if [[ ! -t 0 ]]; then
+      die "library directory is not empty: $target (empty it, or run interactively to merge)"
+    fi
+    read -r -p "$target is not empty. Merge the backup into it? [y/N] " reply
+    [[ "$reply" =~ ^[Yy]$ ]] || die "library import aborted"
+  fi
+  log "[library] restoring $(basename "$archive") into $target"
+  tar -C "$target" -xzf "$archive"
+  log "[library] restored - rescan or create the library in BookOrbit once it starts"
 }
 
 # --- 1. .env -----------------------------------------------------------------
@@ -230,12 +290,18 @@ else
   log "[converter] disabled: pass --converter to enable it"
 fi
 
-# --- 5. Compose up -----------------------------------------------------------
+# --- 5. Library import (optional) -------------------------------------------
+if [[ -n "$library_import" ]]; then
+  command -v tar >/dev/null 2>&1 || die "missing required command: tar"
+  restore_library "$(resolve_library_archive "$library_import")" "$(books_host_path)"
+fi
+
+# --- 6. Compose up -----------------------------------------------------------
 mkdir -p "$ROOT_DIR/books"
 log "[docker] starting the stack (image pulls can take a while)"
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --wait
 
-# --- 6. Wait for the API -----------------------------------------------------
+# --- 7. Wait for the API -----------------------------------------------------
 setup_status_url="${base_url}/api/v1/auth/setup-status"
 log "[api] waiting for ${setup_status_url}"
 status_json=""
@@ -250,7 +316,7 @@ done
 
 needs_setup="$(printf '%s' "$status_json" | grep -o '"needsSetup":[[:space:]]*[a-z]*' | grep -o 'true\|false' || true)"
 
-# --- 7. Initial administrator ------------------------------------------------
+# --- 8. Initial administrator ------------------------------------------------
 if [[ "$needs_setup" == "true" ]]; then
   setup_token="$(env_value SETUP_BOOTSTRAP_TOKEN)"
   if [[ -z "$setup_token" ]]; then
